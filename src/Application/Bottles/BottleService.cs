@@ -155,8 +155,8 @@ public sealed class BottleService
         {
             if (b.AuthorUserId == userId) continue;
             if (await _pickups.HasPickedAsync(userId, b.Id, ct)) continue;
-            eligible.Add(b);
             if (await _blocks.IsBlockedAsync(userId, b.AuthorUserId, ct)) continue;//候选过滤里加拉黑过滤
+            eligible.Add(b);
 
         }
 

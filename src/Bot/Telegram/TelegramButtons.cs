@@ -38,11 +38,11 @@ public static class TelegramButtons
         {
             //new[] { InlineKeyboardButton.WithCallbackData("举报(未实现)", $"bottle.report.todo:{bottleId:D}") },
             //上面是未实现，下面是已实现，拉黑同理哦
-            new[] { InlineKeyboardButton.WithCallbackData("举报(未实现)", $"bottle.report:{bottleId:D}") },
+            new[] { InlineKeyboardButton.WithCallbackData("举报", $"bottle.report:{bottleId:D}") },
             // 入口：只从捞到的瓶子进入
             new[] { InlineKeyboardButton.WithCallbackData("回复", $"bottle.reply:{bottleId:D}") },
             //new[] { InlineKeyboardButton.WithCallbackData("拉黑(未实现)", $"bottle.block.todo:{bottleId:D}") },
-            new[] { InlineKeyboardButton.WithCallbackData("拉黑(未实现)", $"bottle.block:{bottleId:D}") },
+            new[] { InlineKeyboardButton.WithCallbackData("拉黑", $"bottle.block:{bottleId:D}") },
         });
 
     public static InlineKeyboardMarkup MyBottlesPage(int page)
