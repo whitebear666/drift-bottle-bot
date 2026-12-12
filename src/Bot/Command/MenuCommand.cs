@@ -3,6 +3,7 @@ using Application.Users.Contracts;
 using Bot.Telegram;
 using Telegram.Bot;
 using Telegram.Bot.Types;
+using Microsoft.Extensions.Options;
 
 namespace Bot.Commands;
 
@@ -10,18 +11,21 @@ public sealed class MenuCommand : ITelegramCommand
 {
     private readonly BottleService _service;
     private readonly IUserStateRepository _userStates;
+    private readonly BottleOptions _bottleOptions;
 
-    public MenuCommand(BottleService service, IUserStateRepository userStates)
+    public MenuCommand(BottleService service, IUserStateRepository userStates, IOptions<BottleOptions> bottleOptions)
     {
         _service = service;
         _userStates = userStates;
+        _bottleOptions = bottleOptions.Value;
     }
 
     public bool CanHandle(Message message)
         => message.Text is BotMenus.StartCompose
         or BotMenus.Publish
         or BotMenus.Pickup
-        or BotMenus.MyBottles;
+        or BotMenus.MyBottles
+        or BotMenus.Feedback;
 
     public async Task HandleAsync(ITelegramBotClient bot, Message message, CancellationToken ct)
     {
@@ -40,6 +44,14 @@ public sealed class MenuCommand : ITelegramCommand
                     "你正在编辑匿名回复：请先继续输入并点击“发送”，或点击“取消”。",
                     replyMarkup: TelegramButtons.ReplySendCancel(),
                     cancellationToken: ct);
+                return;
+            }
+
+            if (text == BotMenus.Feedback)
+            {
+                state.IsProvidingFeedback = true;
+                await _userStates.SaveAsync(state, ct);
+                await bot.SendMessage(chatId, "请直接发送你的问题或建议（最多 2000 字）。发送 /cancel 可取消。", replyMarkup: BotMenus.MainMenu(), cancellationToken: ct);
                 return;
             }
 
@@ -74,7 +86,7 @@ public sealed class MenuCommand : ITelegramCommand
 
                         await bot.SendMessage(
                             chatId,
-                            $"你捞到了瓶子 {picked.bottleNo}\n\n{picked.content}\n\n被捞取次数：{picked.pickupCount}\n当前可捞次数：{picked.pickupQuota}",
+                            $"你捞到了瓶子 {picked.bottleNo}\n\n{picked.content}\n\n被捞取次数：{picked.pickupCount}\n点赞数：{picked.likeCount}\n当前可捞次数：{picked.pickupQuota}\n瓶子有效期：发布后 {_bottleOptions.ExpireDays} 天",
                             replyMarkup: markup,
                             cancellationToken: ct);
                         return;

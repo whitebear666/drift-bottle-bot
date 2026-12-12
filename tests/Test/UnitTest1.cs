@@ -80,6 +80,56 @@ namespace Test
             Assert.Equal(1, state.PickupQuota);
         }
 
+        [Fact]
+        public async Task PickupAsync_does_not_return_expired_bottles()
+        {
+            var fx = new Fixture(new BottleOptions { ExpireDays = 1 });
+            await PublishBottleAsync(fx, 2002, "expired bottle");
+            fx.Clock.Advance(TimeSpan.FromDays(2));
+            await PublishBottleAsync(fx, 1001, "picker bottle");
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => fx.Service.PickupAsync(1001, Ct));
+
+            Assert.Contains("没有可捞的瓶子", ex.Message);
+        }
+
+        [Fact]
+        public async Task PickupAsync_stops_offering_bottles_at_configured_limit()
+        {
+            var fx = new Fixture(new BottleOptions { MaxPickupCount = 1 });
+            await PublishBottleAsync(fx, 2002, "limited bottle");
+            var bottle = (await fx.Bottles.ListByAuthorAsync(2002, 0, 1, Ct))[0];
+            await PublishBottleAsync(fx, 1001, "first picker bottle");
+            var firstPickerBottle = (await fx.Bottles.ListByAuthorAsync(1001, 0, 1, Ct))[0];
+            await fx.Service.PickupAsync(1001, Ct);
+            await fx.Service.DeleteMyBottleAsync(1001, firstPickerBottle.Id, Ct);
+
+            await PublishBottleAsync(fx, 3003, "temporary bottle");
+            var temporaryBottle = (await fx.Bottles.ListByAuthorAsync(3003, 0, 1, Ct))[0];
+            await fx.Service.DeleteMyBottleAsync(3003, temporaryBottle.Id, Ct);
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => fx.Service.PickupAsync(3003, Ct));
+
+            Assert.Contains("没有可捞的瓶子", ex.Message);
+            Assert.Equal(1, await fx.Pickups.CountPickupsAsync(bottle.Id, Ct));
+        }
+
+        [Fact]
+        public async Task LikeBottleAsync_requires_pickup_and_rejects_duplicate_likes()
+        {
+            var fx = new Fixture();
+            await PublishBottleAsync(fx, 2002, "liked bottle");
+            await PublishBottleAsync(fx, 1001, "picker bottle");
+            var bottleId = (await fx.Service.PickupAsync(1001, Ct)).bottleId;
+
+            Assert.Equal(1, await fx.Service.LikeBottleAsync(1001, bottleId, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => fx.Service.LikeBottleAsync(1001, bottleId, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => fx.Service.LikeBottleAsync(3003, bottleId, Ct));
+        }
+
         private static async Task PublishBottleAsync(Fixture fx, long userId, string content)
         {
             await fx.Service.StartComposeAsync(userId, Ct);
@@ -98,9 +148,9 @@ namespace Test
             public InMemoryBanRepository Bans { get; } = new();
             public BottleService Service { get; }
 
-            public Fixture()
+            public Fixture(BottleOptions? options = null)
             {
-                Service = new BottleService(Clock, Bottles, Pickups, Users, Blocks, Bans);
+                Service = new BottleService(Clock, Bottles, Pickups, Users, Blocks, Bans, options);
             }
         }
 

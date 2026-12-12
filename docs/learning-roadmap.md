@@ -152,19 +152,25 @@ dotnet test DriftBottle.sln
 
 目标：重启后数据不丢。
 
-建议路线：
+实现记录：
 
-- 先用 SQLite。
-- 引入 EF Core。
-- 建立实体表：Bottles、Pickups、UserStates、Reports、Blocks、Bans、ConversationThreads、ConversationMessages。
-- 增加迁移。
-- 保留 InMemory 仓储用于测试或本地快速验证。
+- 已接入 SQLite，基础设施层的 `SqliteStore` 实现瓶子、捞取、点赞、用户状态、举报、拉黑、封禁、会话和消息仓储。
+- Bot 启动时自动建表；默认数据库为 `src/Bot/data/drift-bottle.db`，可通过 `Database:Path` 修改。
+- 数据库用唯一键保证编号、每人每瓶的捞取/点赞，以及每对用户的举报/拉黑不重复。
+- 已增加跨新旧 `SqliteStore` 实例的持久化集成测试。
+
+后续学习点：
+
+- 当前使用参数化 SQL 和 `CREATE TABLE IF NOT EXISTS` 初始化；后续可改成 EF Core migrations 学习正式 schema migration。
+- 当前消息历史可写入数据库，但还没有读取/分页接口。
+- 当前仓储测试仍可使用 InMemory fake，持久化行为由 SQLite 集成测试覆盖。
 
 验收标准：
 
 - Bot 重启后瓶子还在。
 - 用户捞瓶额度不丢。
 - 举报、拉黑、封禁状态不丢。
+- 捞取、点赞、匿名会话和消息可跨数据库连接读取。
 - 测试仍然通过。
 
 ### 阶段 3：管理员能力

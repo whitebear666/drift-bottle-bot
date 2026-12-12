@@ -12,7 +12,8 @@ public sealed class BottleService
 {
     private const int MaxBottleLength = 500;
     private static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan ExpireAfter = TimeSpan.FromDays(90);
+    private readonly TimeSpan _expireAfter;
+    private readonly int _maxPickupCount;
 
     private readonly IClock _clock;
     private readonly IBottleRepository _bottles;
@@ -22,7 +23,7 @@ public sealed class BottleService
     private readonly IBanRepository _bans;
 
 
-    public BottleService(IClock clock, IBottleRepository bottles, IPickupRepository pickups, IUserStateRepository users,IUserBlockRepository blocks,IBanRepository bans)
+    public BottleService(IClock clock, IBottleRepository bottles, IPickupRepository pickups, IUserStateRepository users, IUserBlockRepository blocks, IBanRepository bans, BottleOptions? options = null)
     {
         _clock = clock;
         _bottles = bottles;
@@ -30,6 +31,11 @@ public sealed class BottleService
         _users = users;
         _blocks = blocks;
         _bans = bans;
+        var settings = options ?? new BottleOptions();
+        if (settings.ExpireDays < 1 || settings.MaxPickupCount < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), "瓶子有效期和捞取上限必须大于 0。");
+        _expireAfter = TimeSpan.FromDays(settings.ExpireDays);
+        _maxPickupCount = settings.MaxPickupCount;
 
     }
 
@@ -120,7 +126,7 @@ public sealed class BottleService
         return await _bottles.DeleteByIdAsync(bottleId, userId, now, ct);
     }
     //捞取瓶子
-    public async Task<(Guid bottleId, string bottleNo, string content, int pickupCount, int pickupQuota)> PickupAsync(long userId, CancellationToken ct)
+    public async Task<(Guid bottleId, string bottleNo, string content, int pickupCount, int pickupQuota, int likeCount)> PickupAsync(long userId, CancellationToken ct)
     {
         //捞前封禁拦截
         await EnsureNotBannedAsync(userId, ct);
@@ -142,7 +148,7 @@ public sealed class BottleService
         if (s.PickupQuota <= 0)
             throw new InvalidOperationException("你当前没有捞取次数。先发布一个瓶子，才能捞一个瓶子。");
 
-        var expireBefore = now - ExpireAfter;
+        var expireBefore = now - _expireAfter;
 
         // 访问时清理：把过期瓶子标记为 deleted（满足“90 天自动删除”）
         await _bottles.DeleteExpiredAsync(expireBeforeUtc: expireBefore, deletedAtUtc: now, ct);
@@ -156,6 +162,7 @@ public sealed class BottleService
             if (b.AuthorUserId == userId) continue;
             if (await _pickups.HasPickedAsync(userId, b.Id, ct)) continue;
             if (await _blocks.IsBlockedAsync(userId, b.AuthorUserId, ct)) continue;//候选过滤里加拉黑过滤
+            if (await _pickups.CountPickupsAsync(b.Id, ct) >= _maxPickupCount) continue;
             eligible.Add(b);
 
         }
@@ -175,7 +182,17 @@ public sealed class BottleService
 
         var count = await _pickups.CountPickupsAsync(picked.Id, ct);
 
-        return (picked.Id, picked.BottleNo, picked.Content, count, s.PickupQuota);
+        var likeCount = await _pickups.CountLikesAsync(picked.Id, ct);
+        return (picked.Id, picked.BottleNo, picked.Content, count, s.PickupQuota, likeCount);
+    }
+
+    public async Task<int> LikeBottleAsync(long userId, Guid bottleId, CancellationToken ct)
+    {
+        if (!await _pickups.HasPickedAsync(userId, bottleId, ct))
+            throw new InvalidOperationException("只有捞到过这个瓶子的用户才能点赞。");
+        if (!await _pickups.AddLikeAsync(userId, bottleId, ct))
+            throw new InvalidOperationException("你已经给这个瓶子点过赞了。");
+        return await _pickups.CountLikesAsync(bottleId, ct);
     }
 
     public async Task<IReadOnlyList<(Guid id, string bottleNo)>> ListMyBottlesAsync(long userId, int page, int pageSize, CancellationToken ct)

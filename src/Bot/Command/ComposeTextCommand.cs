@@ -1,6 +1,9 @@
 ﻿using Application.Bottles;
 using Application.Conversations;
+using Application.Administration;
 using Application.Users.Contracts;
+using Bot.Moderation;
+using Microsoft.Extensions.Options;
 using Bot.Telegram;
 using Telegram.Bot;
 using Telegram.Bot.Types;
@@ -12,21 +15,25 @@ public sealed class ComposeTextCommand : ITelegramCommand
     private readonly BottleService _service;
     private readonly ConversationService _conversations;
     private readonly IUserStateRepository _userStates;
+    private readonly AdminService _admin;
+    private readonly AdminOptions _adminOptions;
 
-    public ComposeTextCommand(BottleService service, ConversationService conversations, IUserStateRepository userStates)
+    public ComposeTextCommand(BottleService service, ConversationService conversations, IUserStateRepository userStates, AdminService admin, IOptions<AdminOptions> adminOptions)
     {
         _service = service;
         _conversations = conversations;
         _userStates = userStates;
+        _admin = admin;
+        _adminOptions = adminOptions.Value;
     }
 
     public bool CanHandle(Message message)
     {
         if (string.IsNullOrWhiteSpace(message.Text)) return false;
-        if (message.Text.StartsWith("/")) return false;
+        if (message.Text.StartsWith("/") && message.Text != "/cancel") return false;
 
         // 菜单按钮文本不在这里处理
-        if (message.Text is BotMenus.StartCompose or BotMenus.Publish or BotMenus.Pickup or BotMenus.MyBottles)
+        if (message.Text is BotMenus.StartCompose or BotMenus.Publish or BotMenus.Pickup or BotMenus.MyBottles or BotMenus.Feedback)
             return false;
 
         return true;
@@ -40,6 +47,36 @@ public sealed class ComposeTextCommand : ITelegramCommand
         try
         {
             var state = await _userStates.GetAsync(userId, ct);
+
+            if (message.Text == "/cancel" && state.IsProvidingFeedback)
+            {
+                state.IsProvidingFeedback = false;
+                await _userStates.SaveAsync(state, ct);
+                await bot.SendMessage(chatId, "已取消反馈。", replyMarkup: BotMenus.MainMenu(), cancellationToken: ct);
+                return;
+            }
+            if (message.Text == "/cancel")
+            {
+                await bot.SendMessage(chatId, "当前没有待取消的反馈。", replyMarkup: BotMenus.MainMenu(), cancellationToken: ct);
+                return;
+            }
+
+            if (state.IsProvidingFeedback)
+            {
+                var feedbackId = await _admin.SubmitFeedbackAsync(userId, "建议", message.Text!, ct);
+                state.IsProvidingFeedback = false;
+                await _userStates.SaveAsync(state, ct);
+                foreach (var adminId in _adminOptions.AdminUserIds.Distinct())
+                {
+                    try
+                    {
+                        await bot.SendMessage(adminId, $"收到新的用户反馈 #{feedbackId}\n用户 ID：{userId}\n类别：建议\n\n{message.Text}", cancellationToken: ct);
+                    }
+                    catch { }
+                }
+                await bot.SendMessage(chatId, "反馈已收到，感谢你的建议！", replyMarkup: BotMenus.MainMenu(), cancellationToken: ct);
+                return;
+            }
 
             // 回复模式：写入匿名回复草稿
             if (state.IsReplying)

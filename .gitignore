@@ -1,6 +1,7 @@
 # Build outputs
 bin/
 obj/
+.tools/
 
 # Visual Studio
 .vs/
@@ -12,6 +13,7 @@ obj/
 logs/
 
 # Local data
+data/
 *.db
 *.db-shm
 *.db-wal

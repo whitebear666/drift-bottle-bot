@@ -4,6 +4,22 @@ namespace Bot.Telegram;
 
 public static class TelegramButtons
 {
+    public static InlineKeyboardMarkup AdminHome()
+        => new(new[]
+        {
+            new[] { InlineKeyboardButton.WithCallbackData("待审举报", "admin.reports"), InlineKeyboardButton.WithCallbackData("管理概览", "admin.dashboard") },
+            new[] { InlineKeyboardButton.WithCallbackData("搜索瓶子", "admin.search.help"), InlineKeyboardButton.WithCallbackData("审计记录", "admin.audit") }
+        });
+
+    public static InlineKeyboardMarkup AdminReport(Guid bottleId, long authorId)
+        => new(new[]
+        {
+            new[] { InlineKeyboardButton.WithCallbackData("删除瓶子", $"admin.bottle.delete:{bottleId:D}") },
+            new[] { InlineKeyboardButton.WithCallbackData("封禁作者 14 天", $"admin.user.ban14:{authorId}") },
+            new[] { InlineKeyboardButton.WithCallbackData("审核通过，保留瓶子", $"admin.report.review:{bottleId:D}:{authorId}") },
+            new[] { InlineKeyboardButton.WithCallbackData("返回管理面板", "admin.home") }
+        });
+
     // callback data formats
     //
     // bottle.delete:{bottleId}
@@ -36,6 +52,7 @@ public static class TelegramButtons
     public static InlineKeyboardMarkup PickedBottleActions(Guid bottleId)
         => new(new[]
         {
+            new[] { InlineKeyboardButton.WithCallbackData("👍 点赞", $"bottle.like:{bottleId:D}") },
             //new[] { InlineKeyboardButton.WithCallbackData("举报(未实现)", $"bottle.report.todo:{bottleId:D}") },
             //上面是未实现，下面是已实现，拉黑同理哦
             new[] { InlineKeyboardButton.WithCallbackData("举报", $"bottle.report:{bottleId:D}") },

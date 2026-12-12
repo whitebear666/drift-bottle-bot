@@ -37,6 +37,7 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
         || callbackQuery.Data?.StartsWith("bottle.block.todo:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("bottle.report:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("bottle.block:", StringComparison.OrdinalIgnoreCase) == true
+        || callbackQuery.Data?.StartsWith("bottle.like:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("thread.report.todo:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("todo.report.thread:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("todo.block.thread:", StringComparison.OrdinalIgnoreCase) == true
@@ -290,6 +291,16 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
             }
 
             //M4.1 举报的实现
+
+            if (data.StartsWith("bottle.like:", StringComparison.OrdinalIgnoreCase))
+            {
+                var idStr = data["bottle.like:".Length..];
+                if (!Guid.TryParse(idStr, out var bottleId))
+                    throw new InvalidOperationException("无效的瓶子编号。");
+                var count = await _service.LikeBottleAsync(userId, bottleId, ct);
+                await bot.AnswerCallbackQuery(callbackQuery.Id, $"已点赞，当前 {count} 赞", cancellationToken: ct);
+                return;
+            }
 
             if (data.StartsWith("bottle.report:", StringComparison.OrdinalIgnoreCase))
             {
