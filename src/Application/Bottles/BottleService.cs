@@ -105,6 +105,12 @@ public sealed class BottleService
             IsDeleted = false
         };
 
+        if (_bottles is IAtomicPublishRepository atomicPublisher)
+        {
+            var quota = await atomicPublisher.PublishBottleAsync(bottle, now, Cooldown, ct);
+            return (bottle.Id, bottle.BottleNo, quota);
+        }
+
         await _bottles.AddAsync(bottle, ct);
 
         // quota +1
@@ -119,6 +125,44 @@ public sealed class BottleService
 
         return (bottle.Id, bottle.BottleNo, s.PickupQuota);
     }
+
+    public async Task ValidatePhotoSubmissionAsync(long userId, string caption, CancellationToken ct)
+    {
+        await EnsureNotBannedAsync(userId, ct);
+        var state = await _users.GetAsync(userId, ct);
+        var now = _clock.UtcNow;
+        if (!state.IsComposing || state.IsReplying || state.IsProvidingFeedback)
+            throw new InvalidOperationException("请先从私聊菜单开始编辑瓶子，再发送图片。");
+        if (state.LastPublishAtUtc is { } last && now - last < Cooldown)
+            throw new InvalidOperationException($"发布太频繁了，请 {Math.Ceiling((Cooldown - (now - last)).TotalSeconds)} 秒后再试。");
+        var content = string.Join("\n", new[] { state.Draft?.Trim(), caption.Trim() }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (content.Length > MaxBottleLength)
+            throw new InvalidOperationException($"图片说明最多 {MaxBottleLength} 字。");
+    }
+
+    public async Task<(Guid bottleId, string bottleNo, PhotoBottleStatus status, int pickupQuota)> PublishPhotoAsync(
+        long userId, string caption, string imageFileId, string sha256, IReadOnlyList<string> fingerprints, CancellationToken ct)
+    {
+        await EnsureNotBannedAsync(userId, ct);
+        if (_bottles is not IPhotoBottleRepository photoRepository)
+            throw new InvalidOperationException("图片瓶子存储尚未配置。");
+        var now = _clock.UtcNow;
+        var state = await _users.GetAsync(userId, ct);
+        if (!state.IsComposing || state.IsReplying || state.IsProvidingFeedback)
+            throw new InvalidOperationException("请先从私聊菜单开始编辑瓶子，再发送图片。");
+        if (state.LastPublishAtUtc is { } last && now - last < Cooldown)
+            throw new InvalidOperationException($"发布太频繁了，请 {Math.Ceiling((Cooldown - (now - last)).TotalSeconds)} 秒后再试。");
+        var content = string.Join("\n", new[] { state.Draft?.Trim(), caption.Trim() }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (content.Length > MaxBottleLength)
+            throw new InvalidOperationException($"图片说明最多 {MaxBottleLength} 字。");
+        var bottle = new Bottle
+        {
+            Id = Guid.NewGuid(), BottleNo = await GenerateBottleNoAsync(now, ct), AuthorUserId = userId,
+            Content = content, CreatedAt = now
+        };
+        var result = await photoRepository.AddPhotoBottleAsync(bottle, imageFileId, sha256, fingerprints, ct);
+        return (bottle.Id, bottle.BottleNo, result.Status, result.PickupQuota);
+    }
    
     public async Task<bool> DeleteMyBottleAsync(long userId, Guid bottleId, CancellationToken ct)
     {
@@ -126,11 +170,24 @@ public sealed class BottleService
         return await _bottles.DeleteByIdAsync(bottleId, userId, now, ct);
     }
     //捞取瓶子
-    public async Task<(Guid bottleId, string bottleNo, string content, int pickupCount, int pickupQuota, int likeCount)> PickupAsync(long userId, CancellationToken ct)
+    public async Task<(Guid bottleId, string bottleNo, string content, int pickupCount, int pickupQuota, int likeCount, string? ImageFileId, long AuthorUserId)> PickupAsync(long userId, CancellationToken ct)
     {
         //捞前封禁拦截
         await EnsureNotBannedAsync(userId, ct);
         var now = _clock.UtcNow;
+
+        if (_bottles is IAtomicPickupRepository atomicPickups)
+        {
+            var outcome = await atomicPickups.TryPickupAsync(userId, now, now - _expireAfter, _maxPickupCount, ct);
+            return outcome.Failure switch
+            {
+                AtomicPickupFailure.NoQuota => throw new InvalidOperationException("你当前没有捞取次数。先发布一个瓶子，才能捞一个瓶子。"),
+                AtomicPickupFailure.Cooldown => throw new InvalidOperationException($"捞瓶子太频繁了，请 {Math.Ceiling(outcome.CooldownRemaining.TotalSeconds)} 秒后再试。"),
+                AtomicPickupFailure.NoEligibleBottle => throw new InvalidOperationException("现在没有可捞的瓶子（可能都被你捞过/或已过期/或只剩你自己的）。"),
+                _ => (outcome.Bottle!.Id, outcome.Bottle.BottleNo, outcome.Bottle.Content, outcome.PickupCount, outcome.PickupQuota, outcome.LikeCount, outcome.Bottle.ImageFileId, outcome.Bottle.AuthorUserId)
+            };
+        }
+
         var s = await _users.GetAsync(userId, ct);
         //捞前封禁检查
         var bannedUntil = await _bans.GetBannedUntilAsync(userId, ct);
@@ -162,6 +219,8 @@ public sealed class BottleService
             if (b.AuthorUserId == userId) continue;
             if (await _pickups.HasPickedAsync(userId, b.Id, ct)) continue;
             if (await _blocks.IsBlockedAsync(userId, b.AuthorUserId, ct)) continue;//候选过滤里加拉黑过滤
+            var authorBannedUntil = await _bans.GetBannedUntilAsync(b.AuthorUserId, ct);
+            if (authorBannedUntil is { } authorBanExpiry && authorBanExpiry > now) continue;
             if (await _pickups.CountPickupsAsync(b.Id, ct) >= _maxPickupCount) continue;
             eligible.Add(b);
 
@@ -183,7 +242,7 @@ public sealed class BottleService
         var count = await _pickups.CountPickupsAsync(picked.Id, ct);
 
         var likeCount = await _pickups.CountLikesAsync(picked.Id, ct);
-        return (picked.Id, picked.BottleNo, picked.Content, count, s.PickupQuota, likeCount);
+        return (picked.Id, picked.BottleNo, picked.Content, count, s.PickupQuota, likeCount, picked.ImageFileId, picked.AuthorUserId);
     }
 
     public async Task<int> LikeBottleAsync(long userId, Guid bottleId, CancellationToken ct)
@@ -193,6 +252,13 @@ public sealed class BottleService
         if (!await _pickups.AddLikeAsync(userId, bottleId, ct))
             throw new InvalidOperationException("你已经给这个瓶子点过赞了。");
         return await _pickups.CountLikesAsync(bottleId, ct);
+    }
+
+    public async Task<long> GetBottleAuthorUserIdAsync(Guid bottleId, CancellationToken ct)
+    {
+        var bottle = await _bottles.GetByIdAsync(bottleId, ct);
+        if (bottle is null || bottle.IsDeleted) throw new InvalidOperationException("瓶子不存在或已删除。");
+        return bottle.AuthorUserId;
     }
 
     public async Task<IReadOnlyList<(Guid id, string bottleNo)>> ListMyBottlesAsync(long userId, int page, int pageSize, CancellationToken ct)

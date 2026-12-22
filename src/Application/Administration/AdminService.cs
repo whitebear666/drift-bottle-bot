@@ -7,17 +7,27 @@ namespace Application.Administration;
 public sealed class AdminService
 {
     private readonly IAdminRepository _admin;
+    private readonly IProductAnalyticsRepository _analytics;
     private readonly IBanRepository _bans;
     private readonly IClock _clock;
 
-    public AdminService(IAdminRepository admin, IBanRepository bans, IClock clock)
+    public AdminService(IAdminRepository admin, IProductAnalyticsRepository analytics, IBanRepository bans, IClock clock)
     {
         _admin = admin;
+        _analytics = analytics;
         _bans = bans;
         _clock = clock;
     }
 
     public Task<AdminDashboard> GetDashboardAsync(CancellationToken ct) => _admin.GetDashboardAsync(_clock.UtcNow, ct);
+    public Task<ProductAnalytics> GetProductAnalyticsAsync(CancellationToken ct) => _analytics.GetProductAnalyticsAsync(_clock.UtcNow, ct);
+    public Task<IReadOnlyList<AdminPhotoBottle>> ListPhotoReviewQueueAsync(int page, int pageSize, CancellationToken ct)
+        => _admin.ListPhotoReviewQueueAsync((Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 50), Math.Clamp(pageSize, 1, 50), ct);
+    public async Task ResolvePhotoBottleAsync(long adminUserId, Guid bottleId, bool publish, CancellationToken ct)
+    {
+        if (!await _admin.ResolvePhotoBottleAsync(bottleId, publish, ct)) throw new InvalidOperationException("图片瓶子已处理或不存在。");
+        await _admin.AddAuditAsync(adminUserId, publish ? "photo.release" : "photo.delete", bottleId.ToString("D"), publish ? "管理员审核后公开" : "管理员删除隔离图片瓶", _clock.UtcNow, ct);
+    }
     public Task<IReadOnlyList<AdminReport>> ListReportsAsync(int page, int pageSize, CancellationToken ct)
         => _admin.ListReportsAsync((Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 50), Math.Clamp(pageSize, 1, 50), ct);
 

@@ -16,6 +16,7 @@ public interface IBottleRepository
     Task<bool> DeleteByIdAsync(Guid bottleId, long authorUserId, DateTimeOffset deletedAtUtc, CancellationToken ct);
 
     Task<IReadOnlyList<Bottle>> ListEligibleForPickupAsync(DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, CancellationToken ct);
+    Task SetModerationHoldAsync(Guid bottleId, bool held, DateTimeOffset changedAtUtc, CancellationToken ct);
     //Task DeleteAllByAuthorAsync(long authorUserId, DateTimeOffset now, CancellationToken ct);
     Task<int> DeleteAllByAuthorAsync(long authorUserId, DateTimeOffset deletedAtUtc, CancellationToken ct);
     //90天自动删除 接到src/Infrastructure/Bottles/InMemoryBottleRepository.cs

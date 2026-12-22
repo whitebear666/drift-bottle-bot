@@ -129,7 +129,7 @@ public sealed class ConversationService
     // 1) PeekSendAsync：只读取当前将要发送的数据（不写库、不清草稿）
     // 2) CommitSendAsync：真正写入消息并清空草稿退出回复模式
     // 3) SendAsync：为了兼容旧调用点，保留为“直接 Commit”（或以后可改成 Peek+Commit）
-    public async Task<(long ToUserId, string BottleNo, string Content, Guid ThreadId)> PeekSendAsync(long userId, CancellationToken ct)
+    public async Task<(long ToUserId, string BottleNo, string Content, Guid ThreadId, Guid BottleId)> PeekSendAsync(long userId, CancellationToken ct)
     {
         var state = await _userStates.GetAsync(userId, ct);
         if (!state.IsReplying || state.ReplyThreadId is null)
@@ -152,10 +152,10 @@ public sealed class ConversationService
         var bottleNo = bottle?.BottleNo ?? "未知编号";
 
         // 注意：这里不做任何写入，不 touch thread，不清空草稿。
-        return (toUserId, bottleNo, content, thread.Id);
+        return (toUserId, bottleNo, content, thread.Id, thread.BottleId);
     }
 
-    public async Task<(long ToUserId, string BottleNo, string Content, Guid ThreadId)> CommitSendAsync(long userId, CancellationToken ct)
+    public async Task<(long ToUserId, string BottleNo, string Content, Guid ThreadId, Guid BottleId)> CommitSendAsync(long userId, CancellationToken ct)
     {
         //关键入口加拦截
         await EnsureNotBannedAsync(userId, ct);
@@ -202,10 +202,10 @@ public sealed class ConversationService
         state.ReplyDraft = "";
         await _userStates.SaveAsync(state, ct);
 
-        return (toUserId, bottleNo, content, thread.Id);
+        return (toUserId, bottleNo, content, thread.Id, thread.BottleId);
     }
 
     // 兼容旧调用点：保留 SendAsync，但现在语义是“直接提交发送”
-    public async Task<(long ToUserId, string BottleNo, string Content, Guid ThreadId)> SendAsync(long userId, CancellationToken ct)
+    public async Task<(long ToUserId, string BottleNo, string Content, Guid ThreadId, Guid BottleId)> SendAsync(long userId, CancellationToken ct)
         => await CommitSendAsync(userId, ct);
 }

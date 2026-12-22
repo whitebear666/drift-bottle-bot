@@ -14,7 +14,7 @@
 
 ### 学习目标
 
-- 熟悉 .NET 8 后端项目结构。
+- 熟悉 .NET 10 LTS 后端项目结构。
 - 学习企业常见分层：Domain、Application、Infrastructure、Bot/API。
 - 学习单元测试、集成测试和回归测试。
 - 学习 GitHub 代码管理和多终端同步。
@@ -27,7 +27,7 @@
 
 - Git
 - Visual Studio 2022 或 JetBrains Rider
-- .NET 8 SDK
+- .NET 10 SDK
 - PowerShell 7 可选
 - 一个 GitHub 账号
 - 一个 Telegram Bot Token

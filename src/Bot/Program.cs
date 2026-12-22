@@ -44,6 +44,8 @@ builder.Services.AddSingleton<ModerationService>();
 
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton<IAdminRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IProductAnalyticsRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IBottleActivityRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<AdminService>();
 builder.Services.AddSingleton<IReportRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IUserBlockRepository>(sp => sp.GetRequiredService<SqliteStore>());
@@ -53,17 +55,20 @@ builder.Services.AddSingleton<IBanRepository>(sp => sp.GetRequiredService<Sqlite
 builder.Services.AddSingleton<IBottleRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IPickupRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IUserStateRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IUserRateLimitRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IConversationThreadRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IConversationMessageRepository>(sp => sp.GetRequiredService<SqliteStore>());
 
 // Bot hosted worker
 builder.Services.AddHostedService<Worker>();
+builder.Services.AddHostedService<NotificationDispatcher>();
 
 // message commands
 builder.Services.AddSingleton<ITelegramCommand, StartCommand>();
 builder.Services.AddSingleton<ITelegramCommand, HelpCommand>();
 builder.Services.AddSingleton<ITelegramCommand, MenuCommand>();
 builder.Services.AddSingleton<ITelegramCommand, ComposeTextCommand>();
+builder.Services.AddSingleton<ITelegramCommand, PhotoCommand>();
 builder.Services.AddSingleton<ITelegramCommand, AdminCommand>();//����Ա��ƿ������
 
 // callback commands

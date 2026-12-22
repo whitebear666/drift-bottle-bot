@@ -30,6 +30,29 @@ namespace Test
         }
 
         [Fact]
+        public async Task Photo_preflight_rejects_uploads_without_active_compose_state()
+        {
+            var fx = new Fixture();
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => fx.Service.ValidatePhotoSubmissionAsync(1001, "caption", Ct));
+
+            Assert.Contains("开始编辑瓶子", error.Message);
+        }
+
+        [Fact]
+        public async Task Photo_preflight_enforces_content_limit_before_download()
+        {
+            var fx = new Fixture();
+            await fx.Service.StartComposeAsync(1001, Ct);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => fx.Service.ValidatePhotoSubmissionAsync(1001, new string('x', 501), Ct));
+
+            Assert.Contains("最多 500 字", error.Message);
+        }
+
+        [Fact]
         public async Task PickupAsync_does_not_return_own_bottle()
         {
             var fx = new Fixture();
@@ -92,6 +115,40 @@ namespace Test
                 () => fx.Service.PickupAsync(1001, Ct));
 
             Assert.Contains("没有可捞的瓶子", ex.Message);
+        }
+
+        [Fact]
+        public async Task PickupAsync_does_not_return_future_bottles()
+        {
+            var fx = new Fixture();
+            await PublishBottleAsync(fx, 1001, "picker bottle");
+            await fx.Bottles.AddAsync(new Domain.Bottles.Bottle
+            {
+                Id = Guid.NewGuid(),
+                BottleNo = "20260916-future01",
+                AuthorUserId = 2002,
+                Content = "not published yet",
+                CreatedAt = fx.Clock.UtcNow.AddMinutes(5)
+            }, Ct);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fx.Service.PickupAsync(1001, Ct));
+
+            Assert.Contains("没有可捞的瓶子", error.Message);
+            Assert.Equal(1, (await fx.Users.GetAsync(1001, Ct)).PickupQuota);
+        }
+
+        [Fact]
+        public async Task PickupAsync_excludes_bottles_by_currently_banned_authors()
+        {
+            var fx = new Fixture();
+            await PublishBottleAsync(fx, 2002, "banned author's bottle");
+            await fx.Bans.BanAsync(2002, fx.Clock.UtcNow.AddDays(1), "test", Ct);
+            await PublishBottleAsync(fx, 1001, "picker bottle");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fx.Service.PickupAsync(1001, Ct));
+
+            Assert.Contains("没有可捞的瓶子", error.Message);
+            Assert.Equal(1, (await fx.Users.GetAsync(1001, Ct)).PickupQuota);
         }
 
         [Fact]

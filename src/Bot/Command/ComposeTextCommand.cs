@@ -1,6 +1,7 @@
 ﻿using Application.Bottles;
 using Application.Conversations;
 using Application.Administration;
+using Application.Common;
 using Application.Users.Contracts;
 using Bot.Moderation;
 using Microsoft.Extensions.Options;
@@ -17,14 +18,16 @@ public sealed class ComposeTextCommand : ITelegramCommand
     private readonly IUserStateRepository _userStates;
     private readonly AdminService _admin;
     private readonly AdminOptions _adminOptions;
+    private readonly IUserRateLimitRepository _rateLimits;
 
-    public ComposeTextCommand(BottleService service, ConversationService conversations, IUserStateRepository userStates, AdminService admin, IOptions<AdminOptions> adminOptions)
+    public ComposeTextCommand(BottleService service, ConversationService conversations, IUserStateRepository userStates, AdminService admin, IOptions<AdminOptions> adminOptions, IUserRateLimitRepository rateLimits)
     {
         _service = service;
         _conversations = conversations;
         _userStates = userStates;
         _admin = admin;
         _adminOptions = adminOptions.Value;
+        _rateLimits = rateLimits;
     }
 
     public bool CanHandle(Message message)
@@ -70,7 +73,8 @@ public sealed class ComposeTextCommand : ITelegramCommand
                 {
                     try
                     {
-                        await bot.SendMessage(adminId, $"收到新的用户反馈 #{feedbackId}\n用户 ID：{userId}\n类别：建议\n\n{message.Text}", cancellationToken: ct);
+                        if (await _rateLimits.TryAcquireAsync(adminId, "feedback-admin-notification", DateTimeOffset.UtcNow, 1, TimeSpan.FromMinutes(1), ct))
+                            await bot.SendMessage(adminId, $"后台收到新的用户反馈 #{feedbackId}\n用户 ID：{userId}\n请在管理后台查看反馈队列。", cancellationToken: ct);
                     }
                     catch { }
                 }

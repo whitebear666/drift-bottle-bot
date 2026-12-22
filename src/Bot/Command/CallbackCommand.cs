@@ -16,14 +16,18 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
     private const int PageSize = 5;
     private readonly IUserStateRepository _userStates;
     private readonly ModerationService _moderation;
+    private readonly Application.Administration.IProductAnalyticsRepository? _analytics;
+    private readonly Application.Administration.IBottleActivityRepository? _activity;
 
 
-    public CallbackCommand(BottleService service,ConversationService conversations,IUserStateRepository userStates,ModerationService moderation)
+    public CallbackCommand(BottleService service,ConversationService conversations,IUserStateRepository userStates,ModerationService moderation,Application.Administration.IProductAnalyticsRepository? analytics = null,Application.Administration.IBottleActivityRepository? activity = null)
     {
         _service = service;
         _conversations = conversations;
         _userStates = userStates;
         _moderation = moderation;
+        _analytics = analytics;
+        _activity = activity;
     }
 
     public bool CanHandle(CallbackQuery callbackQuery)
@@ -31,6 +35,8 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
         || callbackQuery.Data == "draft.publish"
         || callbackQuery.Data == "reply.send"
         || callbackQuery.Data == "reply.cancel"
+        || callbackQuery.Data?.StartsWith("timeline.open", StringComparison.OrdinalIgnoreCase) == true
+        || callbackQuery.Data?.StartsWith("timeline.page:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("todo.report:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("todo.block:", StringComparison.OrdinalIgnoreCase) == true
         || callbackQuery.Data?.StartsWith("bottle.report.todo:", StringComparison.OrdinalIgnoreCase) == true
@@ -63,6 +69,27 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
             if (data == "noop")
             {
                 await bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
+                return;
+            }
+
+            if (data.StartsWith("timeline.open", StringComparison.OrdinalIgnoreCase) || data.StartsWith("timeline.page:", StringComparison.OrdinalIgnoreCase))
+            {
+                var page = 1;
+                if (data.StartsWith("timeline.page:", StringComparison.OrdinalIgnoreCase)
+                    && (!int.TryParse(data["timeline.page:".Length..], out page) || page < 1)) page = 1;
+                var events = _activity is null
+                    ? Array.Empty<Application.Administration.BottleTimelineEvent>()
+                    : await _activity.ListAuthorTimelineAsync(userId, (page - 1) * 10, 10, ct);
+                if (data.StartsWith("timeline.open", StringComparison.OrdinalIgnoreCase) && _analytics is not null)
+                {
+                    var source = data.EndsWith(":engagement", StringComparison.OrdinalIgnoreCase) ? "engagement" : "reply";
+                    await _analytics.RecordEventAsync(userId, $"timeline_open_{source}", null, DateTimeOffset.UtcNow, ct);
+                }
+                var body = events.Count == 0
+                    ? "你的漂流轨迹暂时还是空的。瓶子被捞起、点赞或收到回复后，记录会出现在这里。"
+                    : string.Join("\n\n", events.Select(item => $"{TimelineEventName(item.EventType)} · {item.ActorAlias}\n瓶子 {item.BottleNo} · {item.OccurredAtUtc.ToOffset(TimeSpan.FromHours(8)):MM-dd HH:mm}（北京时间）"));
+                await bot.AnswerCallbackQuery(callbackQuery.Id, cancellationToken: ct);
+                await bot.SendMessage(chatId, $"我的漂流轨迹\n\n{body}", replyMarkup: TelegramButtons.TimelinePage(page), cancellationToken: ct);
                 return;
             }
 
@@ -207,7 +234,7 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
             if (data == "reply.send")
             {
                 // 1) 预检：先拿到要发给谁、threadId 和内容（不清草稿、不写消息）
-                var (toUserId, bottleNo, content, threadId) = await _conversations.PeekSendAsync(userId, ct);
+                var (toUserId, bottleNo, content, threadId, bottleId) = await _conversations.PeekSendAsync(userId, ct);
 
                 // ===== M3.3：发送前检查：对方是否已屏蔽本会话 =====
                 // 注意：thread 级屏蔽只影响同一个 threadId。
@@ -230,6 +257,8 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
                 // 2) 真正提交：写入消息 + 清空草稿 + 退出回复模式
                 // 注意：CommitSendAsync 会再次读取草稿内容并提交（以提交时刻为准）。
                 await _conversations.CommitSendAsync(userId, ct);
+                if (_activity is not null) await _activity.RecordBottleEventAsync(userId, bottleId, "reply", DateTimeOffset.UtcNow, ct);
+                else if (_analytics is not null) await _analytics.RecordEventAsync(userId, "reply", bottleId, DateTimeOffset.UtcNow, ct);
 
                 await bot.AnswerCallbackQuery(callbackQuery.Id, "已发送", cancellationToken: ct);
 
@@ -270,6 +299,8 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
                 try
                 {
                     var (bottleId, bottleNo, quota) = await _service.PublishAsync(userId, ct);
+                    if (_activity is not null) await _activity.RecordBottleEventAsync(userId, bottleId, "publish", DateTimeOffset.UtcNow, ct);
+                    else if (_analytics is not null) await _analytics.RecordEventAsync(userId, "publish", bottleId, DateTimeOffset.UtcNow, ct);
 
                     await bot.EditMessageReplyMarkup(chatId, callbackQuery.Message!.MessageId, replyMarkup: null, cancellationToken: ct);
                     await bot.AnswerCallbackQuery(callbackQuery.Id, "已发布", cancellationToken: ct);
@@ -298,6 +329,8 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
                 if (!Guid.TryParse(idStr, out var bottleId))
                     throw new InvalidOperationException("无效的瓶子编号。");
                 var count = await _service.LikeBottleAsync(userId, bottleId, ct);
+                if (_activity is not null) await _activity.RecordBottleEventAsync(userId, bottleId, "like", DateTimeOffset.UtcNow, ct);
+                else if (_analytics is not null) await _analytics.RecordEventAsync(userId, "like", bottleId, DateTimeOffset.UtcNow, ct);
                 await bot.AnswerCallbackQuery(callbackQuery.Id, $"已点赞，当前 {count} 赞", cancellationToken: ct);
                 return;
             }
@@ -308,29 +341,20 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
                 if (!Guid.TryParse(idStr, out var bottleId))
                     throw new InvalidOperationException("无效的瓶子编号。");
 
-                var (added, cnt, banned) = await _moderation.ReportBottleAsync(userId, bottleId, ct);
+                var (added, cnt, escalated) = await _moderation.ReportBottleAsync(userId, bottleId, ct);
+                if (added && _analytics is not null) await _analytics.RecordEventAsync(userId, "report", bottleId, DateTimeOffset.UtcNow, ct);
 
                 await bot.AnswerCallbackQuery(
                     callbackQuery.Id,
-                    added ? "已举报" : "你已举报过该作者（不重复计数）",
+                    added ? "已收到举报" : "你已举报过该作者（不重复计数）",
                     cancellationToken: ct);
 
-                if (banned)
-                {
-                    await bot.SendMessage(
-                        chatId,
-                        $"举报已记录。该作者被不同用户举报人数：{cnt}（已达到封禁阈值，已封禁 14 天）",
-                        replyMarkup: BotMenus.MainMenu(),
-                        cancellationToken: ct);
-                }
-                else
-                {
-                    await bot.SendMessage(
-                        chatId,
-                        $"举报已记录。该作者被不同用户举报人数：{cnt}/6",
-                        replyMarkup: BotMenus.MainMenu(),
-                        cancellationToken: ct);
-                }
+                var reviewText = escalated ? "已升级为优先审核，封禁需管理员确认。" : "已进入管理员审核。";
+                await bot.SendMessage(
+                    chatId,
+                    added ? $"举报已记录，该瓶暂时停止被捞取。{reviewText}" : "你已举报过该作者，本次未重复计数。",
+                    replyMarkup: BotMenus.MainMenu(),
+                    cancellationToken: ct);
 
                 return;
             }
@@ -344,6 +368,7 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
                     throw new InvalidOperationException("无效的瓶子编号。");
 
                 var (added, cnt, purged, banned) = await _moderation.BlockBottleAuthorAsync(userId, bottleId, ct);
+                if (added && _analytics is not null) await _analytics.RecordEventAsync(userId, "block", bottleId, DateTimeOffset.UtcNow, ct);
 
                 await bot.AnswerCallbackQuery(
                     callbackQuery.Id,
@@ -427,4 +452,13 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
             await bot.AnswerCallbackQuery(callbackQuery.Id, ex.Message, cancellationToken: ct);
         }
     }
+
+    private static string TimelineEventName(string eventType) => eventType switch
+    {
+        "pickup" => "被捞起",
+        "publish" => "已发布",
+        "like" => "收到点赞",
+        "reply" => "收到匿名回复",
+        _ => "互动更新"
+    };
 }

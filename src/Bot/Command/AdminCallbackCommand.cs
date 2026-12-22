@@ -51,7 +51,21 @@ public sealed class AdminCallbackCommand : ITelegramCallbackCommand
                 foreach (var report in reports)
                 {
                     var content = report.Content.Length > 1200 ? report.Content[..1200] + "…" : report.Content;
-                    await bot.SendMessage(chatId, $"瓶号：{report.BottleNo}\n作者：{report.AuthorUserId}\n举报人：{report.ReporterUserId}\n时间：{report.ReportedAtUtc:yyyy-MM-dd HH:mm} UTC\n\n{content}", replyMarkup: TelegramButtons.AdminReport(report.BottleId, report.AuthorUserId), cancellationToken: ct);
+                    var priority = report.DistinctReporterCount >= 6 ? "优先审核" : "常规审核";
+                    await bot.SendMessage(chatId, $"瓶号：{report.BottleNo}\n作者：{report.AuthorUserId}\n不同举报者：{report.DistinctReporterCount}/6（{priority}）\n最近举报：{report.ReportedAtUtc:yyyy-MM-dd HH:mm} UTC\n\n{content}", replyMarkup: TelegramButtons.AdminReport(report.BottleId, report.AuthorUserId), cancellationToken: ct);
+                }
+            }
+            else if (data == "admin.photos")
+            {
+                var photos = await _admin.ListPhotoReviewQueueAsync(1, 10, ct);
+                if (photos.Count == 0)
+                    await bot.SendMessage(chatId, "图片复核队列为空。", replyMarkup: TelegramButtons.AdminHome(), cancellationToken: ct);
+                foreach (var photo in photos)
+                {
+                    var classification = photo.Status == "Duplicate" ? "机器判定：高置信重复" : "机器判定：相似，需人工确认";
+                    await bot.SendPhoto(chatId, global::Telegram.Bot.Types.InputFile.FromFileId(photo.ImageFileId),
+                        caption: $"瓶号：{photo.BottleNo}\n作者：{photo.AuthorUserId}\n{classification}\n入队：{photo.CreatedAtUtc:yyyy-MM-dd HH:mm} UTC",
+                        replyMarkup: TelegramButtons.AdminPhoto(photo.BottleId), cancellationToken: ct);
                 }
             }
             else if (data == "admin.audit")
@@ -72,6 +86,16 @@ public sealed class AdminCallbackCommand : ITelegramCallbackCommand
                     throw new InvalidOperationException("举报操作参数无效。");
                 await _admin.ReviewReportAsync(adminId, reportBottleId, authorId, ct);
                 await bot.SendMessage(chatId, "举报已审核，瓶子保留。", replyMarkup: TelegramButtons.AdminHome(), cancellationToken: ct);
+            }
+            else if (data.StartsWith("admin.photo.release:", StringComparison.Ordinal) && Guid.TryParse(data["admin.photo.release:".Length..], out var releaseBottleId))
+            {
+                await _admin.ResolvePhotoBottleAsync(adminId, releaseBottleId, true, ct);
+                await bot.SendMessage(chatId, "图片瓶子已审核并公开。", replyMarkup: TelegramButtons.AdminHome(), cancellationToken: ct);
+            }
+            else if (data.StartsWith("admin.photo.delete:", StringComparison.Ordinal) && Guid.TryParse(data["admin.photo.delete:".Length..], out var deleteBottleId))
+            {
+                await _admin.ResolvePhotoBottleAsync(adminId, deleteBottleId, false, ct);
+                await bot.SendMessage(chatId, "图片瓶子已删除。", replyMarkup: TelegramButtons.AdminHome(), cancellationToken: ct);
             }
             else if (data.StartsWith("admin.user.ban14:", StringComparison.Ordinal) && long.TryParse(data[16..], out var userId))
             {

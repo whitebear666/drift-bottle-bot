@@ -8,6 +8,7 @@ public static class TelegramButtons
         => new(new[]
         {
             new[] { InlineKeyboardButton.WithCallbackData("待审举报", "admin.reports"), InlineKeyboardButton.WithCallbackData("管理概览", "admin.dashboard") },
+            new[] { InlineKeyboardButton.WithCallbackData("图片复核队列", "admin.photos") },
             new[] { InlineKeyboardButton.WithCallbackData("搜索瓶子", "admin.search.help"), InlineKeyboardButton.WithCallbackData("审计记录", "admin.audit") }
         });
 
@@ -17,6 +18,13 @@ public static class TelegramButtons
             new[] { InlineKeyboardButton.WithCallbackData("删除瓶子", $"admin.bottle.delete:{bottleId:D}") },
             new[] { InlineKeyboardButton.WithCallbackData("封禁作者 14 天", $"admin.user.ban14:{authorId}") },
             new[] { InlineKeyboardButton.WithCallbackData("审核通过，保留瓶子", $"admin.report.review:{bottleId:D}:{authorId}") },
+            new[] { InlineKeyboardButton.WithCallbackData("返回管理面板", "admin.home") }
+        });
+
+    public static InlineKeyboardMarkup AdminPhoto(Guid bottleId)
+        => new(new[]
+        {
+            new[] { InlineKeyboardButton.WithCallbackData("确认可发布", $"admin.photo.release:{bottleId:D}"), InlineKeyboardButton.WithCallbackData("删除隔离项", $"admin.photo.delete:{bottleId:D}") },
             new[] { InlineKeyboardButton.WithCallbackData("返回管理面板", "admin.home") }
         });
 
@@ -101,6 +109,7 @@ public static class TelegramButtons
         => new(new[]
         {
             new[] { InlineKeyboardButton.WithCallbackData("继续回复", $"thread.reply:{threadId:D}") },
+            new[] { InlineKeyboardButton.WithCallbackData("查看我的漂流轨迹", "timeline.open:reply") },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData("举报（TODO）", $"thread.report.todo:{threadId:D}"),
@@ -109,6 +118,19 @@ public static class TelegramButtons
                 InlineKeyboardButton.WithCallbackData("拉黑", $"thread.block.confirm:{threadId:D}")
             }
         });
+
+    public static InlineKeyboardMarkup TimelinePage(int page)
+        => new(new[]
+        {
+            new[]
+            {
+                page <= 1 ? Noop("上一页") : InlineKeyboardButton.WithCallbackData("上一页", $"timeline.page:{page - 1}"),
+                InlineKeyboardButton.WithCallbackData("下一页", $"timeline.page:{page + 1}")
+            }
+        });
+
+    public static InlineKeyboardMarkup ViewTimeline()
+        => new(InlineKeyboardButton.WithCallbackData("查看漂流轨迹", "timeline.open:engagement"));
 
     // 拉黑确认面板：
     // 1) 同意：拉黑本会话（thread）

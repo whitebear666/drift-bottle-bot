@@ -12,12 +12,16 @@ public sealed class MenuCommand : ITelegramCommand
     private readonly BottleService _service;
     private readonly IUserStateRepository _userStates;
     private readonly BottleOptions _bottleOptions;
+    private readonly Application.Administration.IProductAnalyticsRepository? _analytics;
+    private readonly Application.Administration.IBottleActivityRepository? _activity;
 
-    public MenuCommand(BottleService service, IUserStateRepository userStates, IOptions<BottleOptions> bottleOptions)
+    public MenuCommand(BottleService service, IUserStateRepository userStates, IOptions<BottleOptions> bottleOptions, Application.Administration.IProductAnalyticsRepository? analytics = null, Application.Administration.IBottleActivityRepository? activity = null)
     {
         _service = service;
         _userStates = userStates;
         _bottleOptions = bottleOptions.Value;
+        _analytics = analytics;
+        _activity = activity;
     }
 
     public bool CanHandle(Message message)
@@ -69,6 +73,8 @@ public sealed class MenuCommand : ITelegramCommand
                 case BotMenus.Publish:
                     {
                         var (bottleId, bottleNo, quota) = await _service.PublishAsync(userId, ct);
+                        if (_activity is not null) await _activity.RecordBottleEventAsync(userId, bottleId, "publish", DateTimeOffset.UtcNow, ct);
+                        else if (_analytics is not null) await _analytics.RecordEventAsync(userId, "publish", bottleId, DateTimeOffset.UtcNow, ct);
                         var markup = TelegramButtons.DeleteMyBottle(bottleId);
 
                         await bot.SendMessage(
@@ -82,13 +88,15 @@ public sealed class MenuCommand : ITelegramCommand
                 case BotMenus.Pickup:
                     {
                         var picked = await _service.PickupAsync(userId, ct);
+                        if (_activity is not null) await _activity.RecordBottleEventAsync(userId, picked.bottleId, "pickup", DateTimeOffset.UtcNow, ct);
+                        else if (_analytics is not null) await _analytics.RecordEventAsync(userId, "pickup", picked.bottleId, DateTimeOffset.UtcNow, ct);
                         var markup = TelegramButtons.PickedBottleActions(picked.bottleId);
 
-                        await bot.SendMessage(
-                            chatId,
-                            $"你捞到了瓶子 {picked.bottleNo}\n\n{picked.content}\n\n被捞取次数：{picked.pickupCount}\n点赞数：{picked.likeCount}\n当前可捞次数：{picked.pickupQuota}\n瓶子有效期：发布后 {_bottleOptions.ExpireDays} 天",
-                            replyMarkup: markup,
-                            cancellationToken: ct);
+                        var caption = $"你捞到了瓶子 {picked.bottleNo}\n\n{picked.content}\n\n被捞取次数：{picked.pickupCount}\n点赞数：{picked.likeCount}\n当前可捞次数：{picked.pickupQuota}\n瓶子有效期：发布后 {_bottleOptions.ExpireDays} 天";
+                        if (picked.ImageFileId is { } imageFileId)
+                            await bot.SendPhoto(chatId, global::Telegram.Bot.Types.InputFile.FromFileId(imageFileId), caption: caption, replyMarkup: markup, cancellationToken: ct);
+                        else
+                            await bot.SendMessage(chatId, caption, replyMarkup: markup, cancellationToken: ct);
                         return;
                     }
 
@@ -109,4 +117,5 @@ public sealed class MenuCommand : ITelegramCommand
             await bot.SendMessage(chatId, ex.Message, replyMarkup: BotMenus.MainMenu(), cancellationToken: ct);
         }
     }
+
 }

@@ -8,6 +8,7 @@ public sealed class InMemoryBottleRepository : IBottleRepository
 {
     private readonly ConcurrentDictionary<Guid, Bottle> _byId = new();
     private readonly ConcurrentDictionary<string, Guid> _idByNo = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _moderationHolds = new();
 
     public Task<bool> BottleNoExistsAsync(string bottleNo, CancellationToken ct)
         => Task.FromResult(_idByNo.ContainsKey(bottleNo));
@@ -61,10 +62,17 @@ public sealed class InMemoryBottleRepository : IBottleRepository
     public Task<IReadOnlyList<Bottle>> ListEligibleForPickupAsync(DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, CancellationToken ct)
     {
         var list = _byId.Values
-            .Where(b => !b.IsDeleted && b.CreatedAt >= expireBeforeUtc)
+            .Where(b => !b.IsDeleted && b.CreatedAt >= expireBeforeUtc && b.CreatedAt <= nowUtc && !_moderationHolds.ContainsKey(b.Id))
             .ToList();
 
         return Task.FromResult<IReadOnlyList<Bottle>>(list);
+    }
+
+    public Task SetModerationHoldAsync(Guid bottleId, bool held, DateTimeOffset changedAtUtc, CancellationToken ct)
+    {
+        if (held) _moderationHolds[bottleId] = changedAtUtc;
+        else _moderationHolds.TryRemove(bottleId, out _);
+        return Task.CompletedTask;
     }
     //包括已过期/已删除历史也视为全量清除范围：这里会把所有该作者瓶子都 set 为 deleted（即使之前已经 deleted 也会再写一遍 deletedAt）
     public Task<int> DeleteAllByAuthorAsync(long authorUserId, DateTimeOffset deletedAtUtc, CancellationToken ct)

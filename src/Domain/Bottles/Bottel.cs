@@ -8,6 +8,8 @@ public sealed class Bottle
     public required string Content { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
 
+    public string? ImageFileId { get; init; }
+
     public bool IsDeleted { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
 }

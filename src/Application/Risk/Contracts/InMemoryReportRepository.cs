@@ -5,21 +5,18 @@ namespace Infrastructure.Risk;
 
 public sealed class InMemoryReportRepository : IReportRepository
 {
-    // key: targetAuthorUserId -> set(reporterUserId)
-    private readonly ConcurrentDictionary<long, ConcurrentDictionary<long, DateTimeOffset>> _reportersByAuthor = new();
+    private readonly ConcurrentDictionary<(long ReporterId, long AuthorId, Guid BottleId, DateTimeOffset ReportedAt), byte> _events = new();
 
     public Task<bool> AddReportAsync(long reporterUserId, long targetAuthorUserId, Guid bottleId, DateTimeOffset reportedAtUtc, CancellationToken ct)
     {
-        var set = _reportersByAuthor.GetOrAdd(targetAuthorUserId, _ => new ConcurrentDictionary<long, DateTimeOffset>());
-        var added = set.TryAdd(reporterUserId, reportedAtUtc);
-        return Task.FromResult(added);
+        return Task.FromResult(_events.TryAdd((reporterUserId, targetAuthorUserId, bottleId, reportedAtUtc), 0));
     }
 
     public Task<int> CountDistinctReportersAsync(long targetAuthorUserId, CancellationToken ct)
     {
-        if (_reportersByAuthor.TryGetValue(targetAuthorUserId, out var set))
-            return Task.FromResult(set.Count);
-
-        return Task.FromResult(0);
+        return Task.FromResult(_events.Keys.Where(x => x.AuthorId == targetAuthorUserId).Select(x => x.ReporterId).Distinct().Count());
     }
+
+    public Task<int> CountDistinctReportersAsync(long targetAuthorUserId, Guid bottleId, CancellationToken ct)
+        => Task.FromResult(_events.Keys.Where(x => x.AuthorId == targetAuthorUserId && x.BottleId == bottleId).Select(x => x.ReporterId).Distinct().Count());
 }

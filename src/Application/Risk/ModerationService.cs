@@ -8,7 +8,7 @@ namespace Application.Risk;
 public sealed class ModerationService
 {
     private static readonly TimeSpan BanDuration = TimeSpan.FromDays(14);
-    private const int ReportBanThreshold = 6;
+    private const int ReportEscalationThreshold = 6;
     private const int BlockPurgeThreshold = 10;
 
     private readonly IClock _clock;
@@ -42,7 +42,7 @@ public sealed class ModerationService
             throw new InvalidOperationException($"你已被封禁，解封时间：{u:yyyy-MM-dd HH:mm} UTC");
     }
 
-    public async Task<(bool Added, int DistinctReporters, bool Banned)> ReportBottleAsync(long reporterUserId, Guid bottleId, CancellationToken ct)
+    public async Task<(bool Added, int DistinctReporters, bool Escalated)> ReportBottleAsync(long reporterUserId, Guid bottleId, CancellationToken ct)
     {
         await EnsureNotBannedAsync(reporterUserId, ct);
 
@@ -56,16 +56,10 @@ public sealed class ModerationService
         var now = _clock.UtcNow;
 
         var added = await _reports.AddReportAsync(reporterUserId, bottle.AuthorUserId, bottleId, now, ct);
-        var cnt = await _reports.CountDistinctReportersAsync(bottle.AuthorUserId, ct);
-
-        var banned = false;
-        if (cnt >= ReportBanThreshold)
-        {
-            await _bans.BanAsync(bottle.AuthorUserId, now + BanDuration, $"被不同用户举报达到阈值：{cnt}", ct);
-            banned = true;
-        }
-
-        return (added, cnt, banned);
+        if (added)
+            await _bottles.SetModerationHoldAsync(bottleId, true, now, ct);
+        var cnt = await _reports.CountDistinctReportersAsync(bottle.AuthorUserId, bottleId, ct);
+        return (added, cnt, cnt >= ReportEscalationThreshold);
     }
 
     public async Task<(bool Added, int DistinctBlockers, bool Purged, bool Banned)> BlockBottleAuthorAsync(long blockerUserId, Guid bottleId, CancellationToken ct)
