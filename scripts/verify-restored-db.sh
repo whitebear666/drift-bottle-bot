@@ -24,6 +24,7 @@ tables=(
     BottleActorAliases BottleReportReviewHistory CooldownPickupMessageReceipts DraftMessageReceipts
     EmptyPickupMessageReceipts FeedbackMessageReceipts FeedbackRateLimits PhotoMessageReceipts
     PickupMessageReceipts PublishedDraftReceipts ReplyDraftReceipts ReportEvents Reports UserRateLimits BotUpdateRecovery TelegramDeliveryCooldown
+    ReferralRewards ReferralCodes BottleFavorites IdentityUnlockConsents UserRegions BottleRegions DailySeeds
 )
 for table in "${tables[@]}"; do
     exists="$(sqlite3 -readonly "$database" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table';")"
@@ -33,6 +34,8 @@ for table in "${tables[@]}"; do
 done
 # Check security-sensitive columns as well as table presence.
 columns=(
+    "ReferralCodes:Code" "ReferralRewards:InviterId" "BottleFavorites:SavedAtUtc"
+    "IdentityUnlockConsents:ConsentedAtUtc" "UserRegions:Region" "BottleRegions:Region"
     "ReplyDraftReceipts:CreatedAtUtc" "PublishedDraftReceipts:CreatedAtUtc"
     "FeedbackNotificationOutbox:Attempts"
     "BlindPairNotices:Attempts" "BlindReviewNotices:Attempts"
@@ -157,6 +160,12 @@ required_migrations=(
     20270218_blind_review_checks
     20270219_telegram_delivery_cooldown
     20270220_feedback_notice_per_item
+    20270221_referral_rewards
+    20270222_favorites
+    20270223_identity_unlock
+    20270224_regional_pool
+    20270225_referral_codes
+    20270226_daily_seeds
 )
 values="$(printf "('%s')," "${required_migrations[@]}")"
 missing="$(sqlite3 -readonly "$database" "WITH required(id) AS (VALUES ${values%,}) SELECT id FROM required WHERE NOT EXISTS(SELECT 1 FROM SchemaMigrations WHERE MigrationId=required.id) LIMIT 1;")"

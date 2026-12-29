@@ -6,6 +6,7 @@ using Bot.Moderation;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using Telegram.Bot.Types;
+using Domain.Bottles;
 
 //管理员配置，这里面是管理员的配置命令
 namespace Bot.Commands;
@@ -69,6 +70,19 @@ public sealed class AdminCommand : ITelegramCommand
 
             switch (parts[0].ToLowerInvariant())
             {
+                case "/admin_seed":
+                    var seedContent = text.Length > parts[0].Length ? text[parts[0].Length..].Trim() : "";
+                    if (seedContent.Length is < 1 or > 480)
+                        throw new InvalidOperationException("用法：/admin_seed <话题内容，最多 480 字>");
+                    if (_rateLimits is null || !await _rateLimits.TryAcquireAsync(fromId, "admin-seed", DateTimeOffset.UtcNow, 3, TimeSpan.FromMinutes(10), ct))
+                        throw new InvalidOperationException("发布较频繁，请稍后再试。");
+                    var seedId = Guid.NewGuid();
+                    var seed = new Bottle { Id = seedId, BottleNo = "SEED-" + seedId.ToString("N"), AuthorUserId = fromId,
+                        Content = "【运营话题】" + seedContent, CreatedAt = DateTimeOffset.UtcNow };
+                    await _bottles.AddAsync(seed, ct);
+                    await _admin.RecordAsync(fromId, "seed.publish", seedId.ToString("D"), "发布运营话题瓶", ct);
+                    await bot.SendMessage(chatId, $"已发布运营话题瓶：{seed.BottleNo}", cancellationToken: ct);
+                    return;
                 case "/admin_metrics":
                     if (_rateLimits is null || !await _rateLimits.TryAcquireAsync(fromId, "admin-metrics", DateTimeOffset.UtcNow, 6, TimeSpan.FromMinutes(5), ct))
                         throw new InvalidOperationException("指标查询较频繁或服务暂不可用，请稍后再试。");

@@ -35,6 +35,9 @@ public sealed class NotificationDispatcher : BackgroundService
     private readonly NightReminderScanSchedule _nightReminderScan = new();
     private long _telegramNotBeforeTicks;
     private readonly ITelegramDeliveryCooldown? _cooldown;
+    private readonly IDailySeedRepository? _dailySeeds;
+    private readonly long _seedOperator;
+    private DateOnly? _lastSeedDate;
 
     public NotificationDispatcher(IBottleActivityRepository activities, IConversationDeliveryRepository conversationDeliveries, NightSeaService nightSea, IStoryRepository stories, IBlindExchangeRepository blindExchange, Application.Risk.IAdminReportAlertRepository reportAlerts, IOptions<BlindExchangeOptions> blindExchangeOptions, IConfiguration configuration, ILogger<NotificationDispatcher> logger, ITelegramBotClient? botClient = null, IFeedbackNotificationRepository? feedback = null, Application.Risk.IConversationRiskAlertRepository? conversationAlerts = null, IBottleRepository? bottles = null)
     {
@@ -54,6 +57,11 @@ public sealed class NotificationDispatcher : BackgroundService
         _participantPortalUrl = blindExchangeOptions.Value.ParticipantPortalUrl;
         blindExchangeOptions.Value.ValidateProductionDelivery(false);
         _moderatorIds = configuration.GetSection("Moderation:AdminUserIds").Get<long[]>() ?? [];
+        _dailySeeds = activities as IDailySeedRepository;
+        _seedOperator = configuration.GetValue<long>("DailySeeds:OperatorUserId");
+        if (!configuration.GetValue<bool>("DailySeeds:Enabled")) _seedOperator = 0;
+        if (_seedOperator > 0 && !_moderatorIds.Contains(_seedOperator))
+            throw new InvalidOperationException("DailySeeds:OperatorUserId must be a configured moderator.");
         if (botClient is not null) _bot = botClient;
         else
         {
@@ -75,6 +83,13 @@ public sealed class NotificationDispatcher : BackgroundService
     internal async Task DispatchCycleAsync(CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
+        var seedDate = DailyTopics.BeijingDate(now);
+        if (_dailySeeds is not null && _seedOperator > 0 && _lastSeedDate != seedDate)
+            await RunBatchAsync("daily-seed", async () =>
+            {
+                await _dailySeeds.PublishDailySeedAsync(_seedOperator, seedDate, now, ct);
+                _lastSeedDate = seedDate;
+            }, ct);
         if (_bottles is not null && now >= _nextBottleCleanupUtc)
             await RunBatchAsync("bottle-expiry", async () =>
             {

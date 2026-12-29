@@ -298,6 +298,12 @@ public sealed class BottleService
         return (picked.Id, picked.BottleNo, picked.Content, count, s.PickupQuota, likeCount, picked.ImageFileId, picked.AuthorUserId, picked.IsStoryBottle, false);
     }
 
+    public async Task<Domain.Bottles.Bottle?> GetFavoriteForViewingAsync(long userId, Guid bottleId, CancellationToken ct)
+    {
+        var bottle = await _bottles.GetByIdAsync(bottleId, ct);
+        return bottle is not null && await CanDeliverPickupAsync(userId, bottleId, bottle.IsNightSea, ct) ? bottle : null;
+    }
+
     public Task<bool> CanDeliverPickupAsync(long userId, Guid bottleId, bool nightSea, CancellationToken ct)
     {
         if (userId <= 0 || bottleId == Guid.Empty) return Task.FromResult(false);

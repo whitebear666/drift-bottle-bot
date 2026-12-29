@@ -13,6 +13,7 @@ public sealed class StartCommand : ITelegramCommand
     private readonly IProductAnalyticsRepository _analytics;
     private readonly Application.BlindExchange.BlindExchangeService? _blindExchange;
     private readonly IUserStateRepository? _states;
+    private readonly IReferralRegistration? _referrals;
 
     public StartCommand(IProductAnalyticsRepository analytics, Application.BlindExchange.BlindExchangeService? blindExchange = null,
         IUserStateRepository? states = null)
@@ -20,6 +21,7 @@ public sealed class StartCommand : ITelegramCommand
         _analytics = analytics;
         _blindExchange = blindExchange;
         _states = states ?? analytics as IUserStateRepository;
+        _referrals = analytics as IReferralRegistration;
     }
 
     public bool CanHandle(Message message)
@@ -29,7 +31,12 @@ public sealed class StartCommand : ITelegramCommand
     {
         var userId = message.From!.Id;
         var now = DateTimeOffset.UtcNow;
-        var isNewUser = await _analytics.RegisterUserAsync(userId, now, StarterPickupQuota, ct);
+        var parts = (message.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        long? inviter = parts.Length == 2 && parts[1].StartsWith("ref_", StringComparison.Ordinal) && _referrals is not null
+            ? await _referrals.ResolveReferralCodeAsync(parts[1][4..], ct) : null;
+        var isNewUser = _referrals is null
+            ? await _analytics.RegisterUserAsync(userId, now, StarterPickupQuota, ct)
+            : await _referrals.RegisterWithReferralAsync(userId, inviter, now, StarterPickupQuota, ct);
         await _analytics.RecordEventAsync(userId, "start", null, DateTimeOffset.UtcNow, ct);
         await bot.SendMessage(
             chatId: message.Chat.Id,

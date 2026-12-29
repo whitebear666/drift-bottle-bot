@@ -17,7 +17,7 @@ using Microsoft.Data.Sqlite;
 namespace Infrastructure.Sqlite;
 
 public sealed partial class SqliteStore : IBottleRepository, IPickupRepository, IAtomicPickupRepository, IAtomicPublishRepository, IPhotoBottleRepository, IUserStateRepository, IUserRateLimitRepository, IDatabaseHealthRepository, IAdminRepository, IProductAnalyticsRepository, IBottleActivityRepository,
-    IAtomicReportHoldRepository, IUserBlockRepository, IBanRepository, ITelegramDeliveryCooldown,
+    IAtomicReportHoldRepository, IUserBlockRepository, IBanRepository, ITelegramDeliveryCooldown, IReferralRegistration, IEngagementRepository, IIdentityUnlockRepository, IRegionalPoolRepository, IDailySeedRepository,
     IConversationThreadRepository, IConversationMessageRepository, IConversationDeliveryRepository, INightSeaRepository, IStoryRepository, IBlindExchangeRepository, IAdminReportAlertRepository, IFeedbackNotificationRepository, IConversationRiskAlertRepository
 {
     private readonly string _connectionString;
@@ -475,6 +475,34 @@ public sealed partial class SqliteStore : IBottleRepository, IPickupRepository, 
                 CREATE UNIQUE INDEX IX_FeedbackNotification_Active ON FeedbackNotificationOutbox(AdminUserId,FeedbackId)
                   WHERE Status IN ('Pending','Sending');
                 CREATE INDEX IX_FeedbackNotification_Admin_Queue ON FeedbackNotificationOutbox(AdminUserId,Status,Id);
+                """),
+            ("20270221_referral_rewards", """
+                CREATE TABLE ReferralRewards(NewUserId INTEGER PRIMARY KEY, InviterId INTEGER NOT NULL,
+                  RewardedAtUtc TEXT NOT NULL, CHECK(NewUserId<>InviterId));
+                """),
+            ("20270222_favorites", """
+                CREATE TABLE BottleFavorites(UserId INTEGER NOT NULL, BottleId TEXT NOT NULL, SavedAtUtc TEXT NOT NULL,
+                  PRIMARY KEY(UserId,BottleId));
+                CREATE INDEX IX_BottleFavorites_User_Time ON BottleFavorites(UserId,SavedAtUtc DESC);
+                """),
+            ("20270223_identity_unlock", """
+                CREATE TABLE IdentityUnlockConsents(ThreadId TEXT NOT NULL, UserId INTEGER NOT NULL,
+                  Username TEXT NOT NULL, ConsentedAtUtc TEXT NOT NULL, PRIMARY KEY(ThreadId,UserId));
+                """),
+            ("20270224_regional_pool", """
+                CREATE TABLE UserRegions(UserId INTEGER PRIMARY KEY, Region TEXT NOT NULL);
+                CREATE TABLE BottleRegions(BottleId TEXT PRIMARY KEY, Region TEXT NOT NULL);
+                CREATE INDEX IX_BottleRegions_Region ON BottleRegions(Region,BottleId);
+                CREATE TRIGGER SnapshotBottleRegion AFTER INSERT ON Bottles WHEN NEW.IsNightSea=0
+                BEGIN
+                  INSERT INTO BottleRegions(BottleId,Region) SELECT NEW.Id,Region FROM UserRegions WHERE UserId=NEW.AuthorUserId;
+                END;
+                """),
+            ("20270225_referral_codes", """
+                CREATE TABLE ReferralCodes(UserId INTEGER PRIMARY KEY, Code TEXT NOT NULL UNIQUE);
+                """),
+            ("20270226_daily_seeds", """
+                CREATE TABLE DailySeeds(SeedDate TEXT PRIMARY KEY, BottleId TEXT NOT NULL UNIQUE, OperatorId INTEGER NOT NULL);
                 """)
         };
 
@@ -696,11 +724,15 @@ public sealed partial class SqliteStore : IBottleRepository, IPickupRepository, 
         => await Execute("UPDATE NotificationOutbox SET Status='Pending',Attempts=MAX(0,Attempts-1),AvailableAtUtc=$next WHERE Id=$id AND Status='Sending'", ct,
             ("$next", Dt(nowUtc.AddMinutes(5))), ("$id", notificationId));
 
-    public async Task<bool> RegisterUserAsync(long userId, DateTimeOffset registeredAtUtc, int starterPickupQuota, CancellationToken ct)
+    public Task<bool> RegisterUserAsync(long userId, DateTimeOffset registeredAtUtc, int starterPickupQuota, CancellationToken ct)
+        => RegisterWithReferralAsync(userId, null, registeredAtUtc, starterPickupQuota, ct);
+
+    public async Task<bool> RegisterWithReferralAsync(long userId, long? inviterId, DateTimeOffset registeredAtUtc, int starterPickupQuota, CancellationToken ct)
     {
         if (userId <= 0 || starterPickupQuota < 0) throw new ArgumentOutOfRangeException(nameof(userId));
         await using var db = await Connected(ct);
         await using var tx = db.BeginTransaction(deferred: false);
+        registeredAtUtc = _transactionClock?.UtcNow ?? registeredAtUtc;
         await using (var exists = db.CreateCommand())
         {
             exists.Transaction = (SqliteTransaction)tx;
@@ -745,6 +777,24 @@ public sealed partial class SqliteStore : IBottleRepository, IPickupRepository, 
             evt.CommandText = "INSERT INTO ProductEvents(UserId,EventName,OccurredAtUtc) VALUES($u,'registration',$at)";
             Add(evt, ("$u", userId), ("$at", Dt(registeredAtUtc)));
             await evt.ExecuteNonQueryAsync(ct);
+        }
+        if (inviterId is > 0 && inviterId != userId && await ScalarIntInTransaction(db, tx, """
+            SELECT COUNT(*) FROM UserRegistrations WHERE UserId=$u AND RegisteredAtUtc<=$at
+              AND NOT EXISTS(SELECT 1 FROM Bans WHERE UserId=$u AND UntilUtc>$at)
+            """, ct, ("$u", inviterId.Value), ("$at", Dt(registeredAtUtc))) == 1)
+        {
+            var json = await ScalarTextInTransaction(db, tx, "SELECT Json FROM UserStates WHERE UserId=$u", ct, ("$u", inviterId.Value));
+            if (TryReadParticipantState(json, inviterId.Value, out var inviter) && inviter is not null)
+            {
+                inviter.PickupQuota = checked(inviter.PickupQuota + 3);
+                state.PickupQuota = checked(state.PickupQuota + 3);
+                await ExecuteInTransactionAsync(db, tx, "UPDATE UserStates SET Json=$j WHERE UserId=$u", ct,
+                    ("$u", inviterId.Value), ("$j", JsonSerializer.Serialize(inviter, JsonOptions)));
+                await ExecuteInTransactionAsync(db, tx, "UPDATE UserStates SET Json=$j WHERE UserId=$u", ct,
+                    ("$u", userId), ("$j", JsonSerializer.Serialize(state, JsonOptions)));
+                await ExecuteInTransactionAsync(db, tx, "INSERT INTO ReferralRewards VALUES($new,$inviter,$at)", ct,
+                    ("$new", userId), ("$inviter", inviterId.Value), ("$at", Dt(registeredAtUtc)));
+            }
         }
         await tx.CommitAsync(ct);
         return true;
@@ -1341,6 +1391,7 @@ public sealed partial class SqliteStore : IBottleRepository, IPickupRepository, 
                   AND {NightAuthorEligible}
                   AND (b.CreatedAt >= $expire OR EXISTS(SELECT 1 FROM StoryBottles s WHERE s.BottleId=b.Id AND s.IsClosed=0 AND s.LastSegmentAtUtc>$storyCutoff))
                   AND b.CreatedAt <= $now AND b.AuthorUserId<>$user
+                  AND ($regional=0 OR EXISTS(SELECT 1 FROM BottleRegions r WHERE r.BottleId=b.Id AND r.Region=$region))
                   AND NOT EXISTS(SELECT 1 FROM Pickups p WHERE p.PickerUserId=$user AND p.BottleId=b.Id)
                   AND NOT EXISTS(SELECT 1 FROM Blocks x WHERE x.BlockerUserId=$user AND x.BlockedUserId=b.AuthorUserId)
                   AND NOT EXISTS(SELECT 1 FROM BottleModerationHolds h WHERE h.BottleId=b.Id)
@@ -1355,14 +1406,22 @@ public sealed partial class SqliteStore : IBottleRepository, IPickupRepository, 
                 ("$legacyBlocked", JsonSerializer.Serialize(state.BlockedUserIds, JsonOptions)), ("$storyCutoff", Dt(nowUtc.AddDays(-7))),
                 ("$pivot", Id(Guid.NewGuid())));
             bottle = null;
-            // Seek from a random UUID, then wrap once. Eligibility filters remain identical on both legs.
-            foreach (var comparison in new[] { ">=", "<" })
+            var region = nightSea ? null : await ScalarTextInTransaction(db, tx, "SELECT Region FROM UserRegions WHERE UserId=$u", ct, ("$u", userId));
+            pick.Parameters.AddWithValue("$region", (object?)region ?? DBNull.Value);
+            pick.Parameters.AddWithValue("$regional", 0);
+            // Prefer the selected region, then fall back to the national pool. Each pass wraps the UUID ring.
+            foreach (var regional in region is null ? new[] { 0 } : new[] { 1, 0 })
             {
-                pick.CommandText = selectionSql.Replace("__comparison__", comparison, StringComparison.Ordinal);
-                await using var reader = await pick.ExecuteReaderAsync(ct);
-                if (!await reader.ReadAsync(ct)) continue;
-                bottle = new Bottle { Id = Guid.Parse(reader.GetString(0)), BottleNo = reader.GetString(1), AuthorUserId = reader.GetInt64(2), Content = reader.GetString(3), CreatedAt = ParseDt(reader.GetString(4)), ImageFileId = reader.IsDBNull(5) ? null : reader.GetString(5), IsNightSea = nightSea, IsStoryBottle = reader.GetInt64(6) != 0 };
-                break;
+                pick.Parameters["$regional"].Value = regional;
+                foreach (var comparison in new[] { ">=", "<" })
+                {
+                    pick.CommandText = selectionSql.Replace("__comparison__", comparison, StringComparison.Ordinal);
+                    await using var reader = await pick.ExecuteReaderAsync(ct);
+                    if (!await reader.ReadAsync(ct)) continue;
+                    bottle = new Bottle { Id = Guid.Parse(reader.GetString(0)), BottleNo = reader.GetString(1), AuthorUserId = reader.GetInt64(2), Content = reader.GetString(3), CreatedAt = ParseDt(reader.GetString(4)), ImageFileId = reader.IsDBNull(5) ? null : reader.GetString(5), IsNightSea = nightSea, IsStoryBottle = reader.GetInt64(6) != 0 };
+                    break;
+                }
+                if (bottle is not null) break;
             }
         }
 

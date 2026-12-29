@@ -104,6 +104,7 @@ public static class TelegramButtons
         var rows = new List<InlineKeyboardButton[]>
         {
             new[] { InlineKeyboardButton.WithCallbackData("👍 点赞", $"bottle.like:{bottleId:D}") },
+            new[] { InlineKeyboardButton.WithCallbackData("收藏", $"fav.save:{bottleId:D}") },
             new[] { InlineKeyboardButton.WithCallbackData("举报", $"bottle.report:{bottleId:D}") },
         };
         if (isStoryBottle)
@@ -261,6 +262,7 @@ public static class TelegramButtons
         => new(new[]
         {
             new[] { InlineKeyboardButton.WithCallbackData("继续回复", $"thread.reply:{threadId:D}") },
+            new[] { InlineKeyboardButton.WithCallbackData("同意交换用户名", $"unlock.ask:{threadId:D}") },
             new[] { InlineKeyboardButton.WithCallbackData("查看我的漂流轨迹", $"timeline.open:conversation:{messageId:D}") },
             new[]
             {

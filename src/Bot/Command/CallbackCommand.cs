@@ -25,9 +25,11 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
     private readonly Application.Stories.StoryService? _stories;
     private readonly Application.BlindExchange.BlindExchangeService? _blindExchange;
     private readonly Application.Risk.IAdminReportAlertRepository? _reportAlerts;
+    private readonly Application.Administration.IEngagementRepository? _engagement;
+    private readonly Application.Administration.IIdentityUnlockRepository? _unlock;
 
 
-    public CallbackCommand(BottleService service,ConversationService conversations,IUserStateRepository userStates,ModerationService moderation,Application.Administration.AdminService admin,Application.Administration.IProductAnalyticsRepository? analytics = null,Application.Administration.IBottleActivityRepository? activity = null,Application.NightSea.NightSeaService? nightSea = null, IOptions<AdminOptions>? adminOptions = null, Application.Stories.StoryService? stories = null, Application.BlindExchange.BlindExchangeService? blindExchange = null, Application.Risk.IAdminReportAlertRepository? reportAlerts = null)
+    public CallbackCommand(BottleService service,ConversationService conversations,IUserStateRepository userStates,ModerationService moderation,Application.Administration.AdminService admin,Application.Administration.IProductAnalyticsRepository? analytics = null,Application.Administration.IBottleActivityRepository? activity = null,Application.NightSea.NightSeaService? nightSea = null, IOptions<AdminOptions>? adminOptions = null, Application.Stories.StoryService? stories = null, Application.BlindExchange.BlindExchangeService? blindExchange = null, Application.Risk.IAdminReportAlertRepository? reportAlerts = null, Application.Administration.IEngagementRepository? engagement = null, Application.Administration.IIdentityUnlockRepository? unlock = null)
     {
         _service = service;
         _conversations = conversations;
@@ -41,10 +43,18 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
         _stories = stories;
         _blindExchange = blindExchange;
         _reportAlerts = reportAlerts;
+        _engagement = engagement;
+        _unlock = unlock;
     }
 
     public bool CanHandle(CallbackQuery callbackQuery)
         => callbackQuery.Data == "noop"
+        || callbackQuery.Data?.StartsWith("unlock.ask:", StringComparison.Ordinal) == true
+        || callbackQuery.Data?.StartsWith("unlock.ok:", StringComparison.Ordinal) == true
+        || callbackQuery.Data?.StartsWith("fav.save:", StringComparison.Ordinal) == true
+        || callbackQuery.Data?.StartsWith("fav.remove:", StringComparison.Ordinal) == true
+        || callbackQuery.Data?.StartsWith("fav.view:", StringComparison.Ordinal) == true
+        || callbackQuery.Data?.StartsWith("fav.page:", StringComparison.Ordinal) == true
         || callbackQuery.Data == "draft.publish"
         || callbackQuery.Data?.StartsWith("dp:", StringComparison.Ordinal) == true
         || callbackQuery.Data == "reply.send"
@@ -106,6 +116,56 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
 
         try
         {
+            if (data.StartsWith("unlock.ask:", StringComparison.Ordinal))
+            {
+                if (_unlock is null || !Guid.TryParse(data[11..], out var thread) || string.IsNullOrWhiteSpace(callbackQuery.From.Username))
+                    throw new InvalidOperationException("请先设置 Telegram 用户名，再确认交换。");
+                await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ct: ct);
+                await bot.SendMessage(chatId, "双方各发送至少两条匿名消息后，可自愿交换用户名。确认后，对方也确认时即可看到你的用户名。",
+                    replyMarkup: new global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup(
+                        global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardButton.WithCallbackData("确认交换", $"unlock.ok:{thread:D}")), cancellationToken: ct);
+                return;
+            }
+            if (data.StartsWith("unlock.ok:", StringComparison.Ordinal))
+            {
+                if (_unlock is null || !Guid.TryParse(data[10..], out var thread) || string.IsNullOrWhiteSpace(callbackQuery.From.Username))
+                    throw new InvalidOperationException("请先设置 Telegram 用户名，再确认交换。");
+                var result = await _unlock.ConsentToUnlockAsync(userId, thread, callbackQuery.From.Username, ct);
+                await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ct: ct);
+                await bot.SendMessage(chatId, result.Ready ? $"双方已同意。对方用户名：@{result.OtherUsername}" : "已同意，等待对方确认。对方确认后可再次点击确认查看用户名。", cancellationToken: ct);
+                return;
+            }
+            if (data.StartsWith("fav.page:", StringComparison.Ordinal))
+            {
+                if (_engagement is null || !int.TryParse(data[9..], out var page)) throw new InvalidOperationException("无效页码。");
+                await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ct: ct);
+                await EngagementCommand.SendFavoritesAsync(bot, chatId, userId, page, _engagement, ct);
+                return;
+            }
+            if (data.StartsWith("fav.view:", StringComparison.Ordinal))
+            {
+                if (!Guid.TryParse(data[9..], out var id) || _engagement is null ||
+                    !await _engagement.IsFavoriteAsync(userId, id, ct))
+                    throw new InvalidOperationException("收藏不存在或请从对应收藏页查看。");
+                var bottle = await _service.GetFavoriteForViewingAsync(userId, id, ct)
+                    ?? throw new InvalidOperationException("此瓶已不可查看。");
+                await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ct: ct);
+                if (bottle.ImageFileId is { } file)
+                    await bot.SendPhoto(chatId, global::Telegram.Bot.Types.InputFile.FromFileId(file), caption: bottle.Content, cancellationToken: ct);
+                else await bot.SendMessage(chatId, bottle.Content, cancellationToken: ct);
+                return;
+            }
+            if (data.StartsWith("fav.save:", StringComparison.Ordinal) || data.StartsWith("fav.remove:", StringComparison.Ordinal))
+            {
+                var save = data.StartsWith("fav.save:", StringComparison.Ordinal);
+                if (_engagement is null || !Guid.TryParse(data[(save ? 9 : 11)..], out var id))
+                    throw new InvalidOperationException("无效的收藏操作。");
+                if (save && await _service.GetFavoriteForViewingAsync(userId, id, ct) is null)
+                    throw new InvalidOperationException("此瓶当前不可收藏。");
+                var ok = await _engagement.SetFavoriteAsync(userId, id, save, ct);
+                await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ok ? save ? "已收藏" : "已取消收藏" : "此瓶当前不可收藏", ct: ct);
+                return;
+            }
             if (data.StartsWith("bottle.report.todo:", StringComparison.OrdinalIgnoreCase)) data = "bottle.report:" + data["bottle.report.todo:".Length..];
             if (data.StartsWith("bottle.block.todo:", StringComparison.OrdinalIgnoreCase)) data = "bottle.block:" + data["bottle.block.todo:".Length..];
             if (data.StartsWith("user.block.permanent.confirm:", StringComparison.OrdinalIgnoreCase)) data = "ubp:" + data["user.block.permanent.confirm:".Length..];

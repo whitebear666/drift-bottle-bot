@@ -83,6 +83,11 @@ builder.Services.AddSingleton<IDatabaseHealthRepository>(sp => sp.GetRequiredSer
 builder.Services.AddSingleton<IAdminRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IProductAnalyticsRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IBottleActivityRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IEngagementRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IReferralRegistration>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IIdentityUnlockRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IRegionalPoolRepository>(sp => sp.GetRequiredService<SqliteStore>());
+builder.Services.AddSingleton<IDailySeedRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<IFeedbackNotificationRepository>(sp => sp.GetRequiredService<SqliteStore>());
 builder.Services.AddSingleton<AdminService>();
 builder.Services.AddSingleton<IReportRepository>(sp => sp.GetRequiredService<SqliteStore>());
@@ -110,6 +115,8 @@ builder.Services.AddHostedService<NotificationDispatcher>();
 // message commands
 builder.Services.AddSingleton<ITelegramCommand, StartCommand>();
 builder.Services.AddSingleton<ITelegramCommand, HelpCommand>();
+builder.Services.AddSingleton<ITelegramCommand, InviteCommand>();
+builder.Services.AddSingleton<ITelegramCommand, EngagementCommand>();
 builder.Services.AddSingleton<ITelegramCommand, MenuCommand>();
 builder.Services.AddSingleton<ITelegramCommand, ComposeTextCommand>();
 builder.Services.AddSingleton<ITelegramCommand, PhotoCommand>();

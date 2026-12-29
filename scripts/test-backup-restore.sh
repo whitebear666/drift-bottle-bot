@@ -223,6 +223,12 @@ sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270217_not
 sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270218_blind_review_checks');"
 sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270219_telegram_delivery_cooldown');"
 sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270220_feedback_notice_per_item');"
+sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270221_referral_rewards');"
+sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270222_favorites');"
+sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270223_identity_unlock');"
+sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270224_regional_pool');"
+sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270225_referral_codes');"
+sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270226_daily_seeds');"
 sqlite3 "$probe" 'ALTER TABLE BlindExchangeInvites ADD COLUMN InviteToken TEXT;'
 sqlite3 "$probe" 'ALTER TABLE ReplyDraftReceipts ADD COLUMN CreatedAtUtc TEXT; ALTER TABLE PublishedDraftReceipts ADD COLUMN CreatedAtUtc TEXT;'
 sqlite3 "$probe" 'CREATE INDEX IX_ReplyDraftReceipts_Created ON ReplyDraftReceipts(CreatedAtUtc); CREATE INDEX IX_PublishedDraftReceipts_Created ON PublishedDraftReceipts(CreatedAtUtc);'
