@@ -96,14 +96,14 @@ jobs:
             exit 1
           fi
       - name: Upload Linux bot artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drift-bottle-bot-linux-x64
           path: artifacts/bot-linux-x64/
           if-no-files-found: error
           retention-days: 14
       - name: Upload Linux admin API artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drift-bottle-api-linux-x64
           path: artifacts/api-linux-x64/
