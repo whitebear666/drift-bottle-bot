@@ -1,0 +1,40 @@
+[Unit]
+Description=Drift Bottle Telegram Bot
+Wants=network-online.target
+After=network-online.target
+OnFailure=drift-bottle-alert@%n.service
+
+[Service]
+Type=simple
+User=drift-bottle
+Group=drift-bottle
+WorkingDirectory=/opt/drift-bottle-bot
+EnvironmentFile=/etc/drift-bottle/bot.env
+ExecStart=/usr/bin/dotnet /opt/drift-bottle-bot/Bot.dll
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=256
+UMask=0007
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+ReadWritePaths=/var/lib/drift-bottle
+
+[Install]
+WantedBy=multi-user.target

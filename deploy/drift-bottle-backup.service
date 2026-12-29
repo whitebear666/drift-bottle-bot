@@ -1,0 +1,34 @@
+[Unit]
+Description=Encrypted, consistent Drift Bottle SQLite backup
+RequiresMountsFor=/mnt/offsite/drift-bottle
+OnFailure=drift-bottle-alert@%n.service
+OnSuccess=drift-bottle-recovered@%n.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=2h
+TimeoutStopSec=30s
+User=drift-bottle-api
+Group=drift-bottle
+EnvironmentFile=/etc/drift-bottle/backup.env
+ExecStart=/usr/bin/bash /opt/drift-bottle-bot/scripts/run-backup-drill.sh
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+# SQLite WAL readers may need to create or update the shared-memory sidecar.
+ReadWritePaths=/var/lib/drift-bottle
+ReadWritePaths=/mnt/offsite/drift-bottle

@@ -13,6 +13,8 @@ public sealed class InMemoryUserBlockRepository : IUserBlockRepository
 
     public Task<bool> AddBlockAsync(long blockerUserId, long blockedAuthorUserId, DateTimeOffset blockedAtUtc, CancellationToken ct)
     {
+        if (blockerUserId <= 0 || blockedAuthorUserId <= 0 || blockerUserId == blockedAuthorUserId)
+            return Task.FromResult(false);
         var byUser = _blockedByUser.GetOrAdd(blockerUserId, _ => new ConcurrentDictionary<long, DateTimeOffset>());
         var added = byUser.TryAdd(blockedAuthorUserId, blockedAtUtc);
 

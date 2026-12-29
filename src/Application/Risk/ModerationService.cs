@@ -7,9 +7,7 @@ namespace Application.Risk;
 
 public sealed class ModerationService
 {
-    private static readonly TimeSpan BanDuration = TimeSpan.FromDays(14);
     private const int ReportEscalationThreshold = 6;
-    private const int BlockPurgeThreshold = 10;
 
     private readonly IClock _clock;
     private readonly IBottleRepository _bottles;
@@ -17,6 +15,7 @@ public sealed class ModerationService
     private readonly IReportRepository _reports;
     private readonly IUserBlockRepository _blocks;
     private readonly IBanRepository _bans;
+    private readonly IPickupRepository _pickups;
 
     public ModerationService(
         IClock clock,
@@ -24,7 +23,8 @@ public sealed class ModerationService
         IUserStateRepository users,
         IReportRepository reports,
         IUserBlockRepository blocks,
-        IBanRepository bans)
+        IBanRepository bans,
+        IPickupRepository? pickups = null)
     {
         _clock = clock;
         _bottles = bottles;
@@ -32,6 +32,8 @@ public sealed class ModerationService
         _reports = reports;
         _blocks = blocks;
         _bans = bans;
+        _pickups = pickups ?? bottles as IPickupRepository
+            ?? throw new ArgumentException("A pickup repository is required.", nameof(pickups));
     }
 
     public async Task EnsureNotBannedAsync(long userId, CancellationToken ct)
@@ -39,10 +41,10 @@ public sealed class ModerationService
         var now = _clock.UtcNow;
         var until = await _bans.GetBannedUntilAsync(userId, ct);
         if (until is { } u && u > now)
-            throw new InvalidOperationException($"你已被封禁，解封时间：{u:yyyy-MM-dd HH:mm} UTC");
+            throw new InvalidOperationException(Application.Common.BeijingTime.BanMessage(u));
     }
 
-    public async Task<(bool Added, int DistinctReporters, bool Escalated)> ReportBottleAsync(long reporterUserId, Guid bottleId, CancellationToken ct)
+    public async Task<(bool Added, int DistinctReporters, bool Escalated)> ReportBottleAsync(long reporterUserId, Guid bottleId, CancellationToken ct, string reason = "other", IReadOnlyCollection<long>? adminUserIds = null)
     {
         await EnsureNotBannedAsync(reporterUserId, ct);
 
@@ -52,11 +54,17 @@ public sealed class ModerationService
 
         if (bottle.AuthorUserId == reporterUserId)
             throw new InvalidOperationException("不能举报自己的瓶子。");
+        if (!await _pickups.HasPickedAsync(reporterUserId, bottleId, ct))
+            throw new InvalidOperationException("请先捞到这个瓶子，再提交举报。");
 
         var now = _clock.UtcNow;
 
-        var added = await _reports.AddReportAsync(reporterUserId, bottle.AuthorUserId, bottleId, now, ct);
-        if (added)
+        if (reason is not ("minor" or "violence" or "harassment" or "other"))
+            throw new InvalidOperationException("无效的举报理由。");
+        var added = _reports is IAtomicReportHoldRepository atomic
+            ? await atomic.AddAuthorizedReportAsync(reporterUserId, bottle.AuthorUserId, bottleId, now, ct, reason, adminUserIds)
+            : await _reports.AddReportAsync(reporterUserId, bottle.AuthorUserId, bottleId, now, ct, reason, adminUserIds);
+        if (added && _reports is not IAtomicReportHoldRepository)
             await _bottles.SetModerationHoldAsync(bottleId, true, now, ct);
         var cnt = await _reports.CountDistinctReportersAsync(bottle.AuthorUserId, bottleId, ct);
         return (added, cnt, cnt >= ReportEscalationThreshold);
@@ -64,41 +72,36 @@ public sealed class ModerationService
 
     public async Task<(bool Added, int DistinctBlockers, bool Purged, bool Banned)> BlockBottleAuthorAsync(long blockerUserId, Guid bottleId, CancellationToken ct)
     {
-        await EnsureNotBannedAsync(blockerUserId, ct);
-
         var bottle = await _bottles.GetByIdAsync(bottleId, ct);
         if (bottle is null || bottle.IsDeleted)
             throw new InvalidOperationException("瓶子不存在或已删除。");
 
         if (bottle.AuthorUserId == blockerUserId)
             throw new InvalidOperationException("不能拉黑自己。");
+        if (!await _pickups.HasPickedAsync(blockerUserId, bottleId, ct))
+            throw new InvalidOperationException("请先捞到这个瓶子，再拉黑作者。");
+
+        return await BlockUserAsync(blockerUserId, bottle.AuthorUserId, ct);
+    }
+
+    public async Task<(bool Added, int DistinctBlockers, bool Purged, bool Banned)> BlockUserAsync(long blockerUserId, long blockedUserId, CancellationToken ct)
+    {
+        // Personal safety controls remain available during a ban.
+        if (blockerUserId <= 0 || blockedUserId <= 0 || blockerUserId == blockedUserId)
+            throw new InvalidOperationException("不能拉黑无效用户或自己。");
 
         var now = _clock.UtcNow;
 
-        // 用户自身黑名单（用于捞瓶过滤）
-        var state = await _users.GetAsync(blockerUserId, ct);
-        var addedToState = state.BlockedUserIds.Add(bottle.AuthorUserId);
-        await _users.SaveAsync(state, ct);
+        // The relational block is authoritative for both pickup and conversation checks.
+        var addedToRepo = await _blocks.AddBlockAsync(blockerUserId, blockedUserId, now, ct);
 
-        // 全局去重/统计（用于阈值处罚）
-        var addedToRepo = await _blocks.AddBlockAsync(blockerUserId, bottle.AuthorUserId, now, ct);
+        // Keep the user-state copy for the pickup query's existing fast path.
+        await _users.AddBlockedUserAsync(blockerUserId, blockedUserId, ct);
+        var added = addedToRepo;
 
-        var added = addedToRepo || addedToState;
+        var cnt = await _blocks.CountDistinctBlockersAsync(blockedUserId, ct);
 
-        var cnt = await _blocks.CountDistinctBlockersAsync(bottle.AuthorUserId, ct);
-
-        var purged = false;
-        var banned = false;
-
-        if (cnt >= BlockPurgeThreshold)
-        {
-            await _bottles.DeleteAllByAuthorAsync(bottle.AuthorUserId, now, ct);
-            purged = true;
-
-            await _bans.BanAsync(bottle.AuthorUserId, now + BanDuration, $"被不同用户拉黑达到阈值：{cnt}", ct);
-            banned = true;
-        }
-
-        return (added, cnt, purged, banned);
+        // A personal block is not evidence for a global penalty. Only admins may impose one.
+        return (added, cnt, false, false);
     }
 }

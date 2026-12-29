@@ -21,16 +21,91 @@ jobs:
         run: dotnet restore DriftBottle.sln -p:EnforceNuGetAudit=true
       - run: dotnet build DriftBottle.sln --no-restore --configuration Release
       - run: dotnet test DriftBottle.sln --no-build --configuration Release
+      - name: Check patch whitespace
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git diff --check "$BASE_SHA" HEAD
+      - name: Smoke test admin API security
+        run: pwsh -NoProfile -File scripts/smoke-admin-login.ps1
+      - name: Smoke test blind participant portal
+        run: pwsh -NoProfile -File scripts/smoke-blind-portal.ps1
+      - name: Smoke test production Bot host without Telegram
+        run: pwsh -NoProfile -File scripts/smoke-bot-host.ps1
+      - name: Test deployment configuration preflight
+        run: pwsh -NoProfile -File scripts/test-service-config.ps1
+      - name: Verify Nginx TLS proxy routing
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes nginx openssl
+          bash scripts/test-nginx-proxy.sh
+      - name: Verify systemd deployment units
+        run: bash scripts/test-verify-systemd.sh
+      - name: Verify production directory permissions in an isolated root
+        run: sudo bash scripts/test-tmpfiles.sh
+      - name: Verify storage access for separate service identities
+        run: sudo bash scripts/test-storage-permissions.sh
       - name: Publish Linux bot
         run: dotnet publish src/Bot/Bot.csproj --configuration Release --runtime linux-x64 --self-contained false --output artifacts/bot-linux-x64 -p:EnforceNuGetAudit=true
+      - name: Publish Linux admin API
+        run: dotnet publish src/Api/Api.csproj --configuration Release --runtime linux-x64 --self-contained false --output artifacts/api-linux-x64 -p:EnforceNuGetAudit=true
       - name: Verify Linux native dependencies
         run: |
           test -f artifacts/bot-linux-x64/libSkiaSharp.so
           test -f artifacts/bot-linux-x64/libe_sqlite3.so
+          test -f artifacts/api-linux-x64/Api.dll
+          test -f artifacts/api-linux-x64/libe_sqlite3.so
+      - name: Smoke test published Linux admin API
+        run: pwsh -NoProfile -File scripts/smoke-admin-login.ps1 -ApiDll artifacts/api-linux-x64/Api.dll
+      - name: Smoke test published Linux blind participant portal
+        run: pwsh -NoProfile -File scripts/smoke-blind-portal.ps1 -ApiDll artifacts/api-linux-x64/Api.dll
+      - name: Package operations files with the bot
+        run: bash scripts/package-ops.sh artifacts/bot-linux-x64
+      - name: Verify operations package recovery files
+        run: bash scripts/test-package-ops.sh
+      - name: Install backup integration-test tools
+        run: sudo apt-get update && sudo apt-get install --yes sqlite3 gnupg util-linux python3 openssl
+      - name: Test encrypted restore of a migrated WAL database
+        env:
+          RUN_LINUX_BACKUP_INTEGRATION: '1'
+        run: dotnet test tests/Test/Test.csproj --no-build --configuration Release --filter FullyQualifiedName~LinuxBackupIntegrationTests
+      - name: Check backup scripts and moved-path restore
+        run: |
+          bash scripts/test-restore-migrations.sh
+          for script in scripts/backup-sqlite.sh scripts/restore-sqlite.sh scripts/backup-keyring.sh scripts/restore-keyring.sh scripts/rehearse-restore.sh scripts/test-keyring-backup.sh scripts/test-backup-restore.sh scripts/health-check.sh scripts/notify-webhook.sh; do
+            bash -n "$script"
+          done
+          if env -u ALERT_WEBHOOK_URL bash scripts/notify-webhook.sh test.service; then
+            echo "Webhook alert accepted a missing URL" >&2
+            exit 1
+          fi
+          if ALERT_WEBHOOK_URL=http://example.invalid ALERT_STATE_DIR="$(mktemp -d)" bash scripts/notify-webhook.sh test.service; then
+            echo "Webhook alert accepted a non-HTTPS URL" >&2
+            exit 1
+          fi
+          BACKUP_TEST_JOURNAL_MODE=WAL bash scripts/test-backup-restore.sh
+          BACKUP_TEST_JOURNAL_MODE=DELETE bash scripts/test-backup-restore.sh
+          bash scripts/test-backup-drill.sh
+          bash scripts/test-keyring-backup.sh
+          bash scripts/test-health-check.sh
+          python3 scripts/test-webhook-policy.py
+          if API_HEALTH_URL=http://127.0.0.1:1/health/ready BOT_HEALTH_URL=http://127.0.0.1:1/health/ready bash scripts/health-check.sh; then
+            echo "Health check unexpectedly accepted unavailable services" >&2
+            exit 1
+          fi
       - name: Upload Linux bot artifact
         uses: actions/upload-artifact@v4
         with:
           name: drift-bottle-bot-linux-x64
           path: artifacts/bot-linux-x64/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Linux admin API artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-bottle-api-linux-x64
+          path: artifacts/api-linux-x64/
           if-no-files-found: error
           retention-days: 14

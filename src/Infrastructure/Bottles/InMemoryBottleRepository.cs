@@ -23,6 +23,9 @@ public sealed class InMemoryBottleRepository : IBottleRepository
     public Task<Bottle?> GetByIdAsync(Guid bottleId, CancellationToken ct)
         => Task.FromResult(_byId.TryGetValue(bottleId, out var b) ? b : null);
 
+    public Task<bool> IsAvailableForConversationAsync(Guid bottleId, CancellationToken ct)
+        => Task.FromResult(_byId.TryGetValue(bottleId, out var bottle) && !bottle.IsDeleted && !_moderationHolds.ContainsKey(bottleId));
+
     public Task<Bottle?> GetByNoAsync(string bottleNo, CancellationToken ct)
     {
         if (_idByNo.TryGetValue(bottleNo, out var id) && _byId.TryGetValue(id, out var b))
@@ -31,11 +34,12 @@ public sealed class InMemoryBottleRepository : IBottleRepository
         return Task.FromResult<Bottle?>(null);
     }
 
-    public Task<IReadOnlyList<Bottle>> ListByAuthorAsync(long authorUserId, int skip, int take, CancellationToken ct)
+    public Task<IReadOnlyList<Bottle>> ListByAuthorAsync(long authorUserId, int skip, int take, CancellationToken ct, bool includeNightSea = true)
     {
         var list = _byId.Values
-            .Where(b => b.AuthorUserId == authorUserId && !b.IsDeleted)
+            .Where(b => b.AuthorUserId == authorUserId && !b.IsDeleted && (includeNightSea || !b.IsNightSea))
             .OrderByDescending(b => b.CreatedAt)
+            .ThenBy(b => b.Id)
             .Skip(skip)
             .Take(take)
             .ToList();
@@ -59,10 +63,10 @@ public sealed class InMemoryBottleRepository : IBottleRepository
         return Task.FromResult(true);
     }
 
-    public Task<IReadOnlyList<Bottle>> ListEligibleForPickupAsync(DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, CancellationToken ct)
+    public Task<IReadOnlyList<Bottle>> ListEligibleForPickupAsync(DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, bool nightSea, CancellationToken ct)
     {
         var list = _byId.Values
-            .Where(b => !b.IsDeleted && b.CreatedAt >= expireBeforeUtc && b.CreatedAt <= nowUtc && !_moderationHolds.ContainsKey(b.Id))
+            .Where(b => !b.IsDeleted && b.IsNightSea == nightSea && b.CreatedAt >= expireBeforeUtc && b.CreatedAt <= nowUtc && !_moderationHolds.ContainsKey(b.Id))
             .ToList();
 
         return Task.FromResult<IReadOnlyList<Bottle>>(list);

@@ -1,6 +1,7 @@
 ﻿using Application.Bottles.Contracts;
 using Application.Risk.Contracts;
 using Application.Administration;
+using Application.Common;
 using Bot.Moderation;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
@@ -17,6 +18,8 @@ public sealed class AdminCommand : ITelegramCommand
     private readonly IUserBlockRepository _blocks;
     private readonly AdminOptions _options;
     private readonly AdminService _admin;
+    private readonly Application.BlindExchange.BlindExchangeService? _blind;
+    private readonly IUserRateLimitRepository? _rateLimits;
 
     public AdminCommand(
         IBottleRepository bottles,
@@ -24,7 +27,9 @@ public sealed class AdminCommand : ITelegramCommand
         IReportRepository reports,
         IUserBlockRepository blocks,
         IOptions<AdminOptions> options,
-        AdminService admin)
+        AdminService admin,
+        Application.BlindExchange.BlindExchangeService? blind = null,
+        IUserRateLimitRepository? rateLimits = null)
     {
         _bottles = bottles;
         _bans = bans;
@@ -32,6 +37,8 @@ public sealed class AdminCommand : ITelegramCommand
         _blocks = blocks;
         _options = options.Value;
         _admin = admin;
+        _blind = blind;
+        _rateLimits = rateLimits;
     }
 
     public bool CanHandle(Message message)
@@ -56,18 +63,61 @@ public sealed class AdminCommand : ITelegramCommand
         {
             if (parts[0].Equals("/admin", StringComparison.OrdinalIgnoreCase))
             {
-                await bot.SendMessage(chatId, "管理员面板", replyMarkup: Bot.Telegram.TelegramButtons.AdminHome(), cancellationToken: ct);
+                await bot.SendMessage(chatId, "管理员面板\n产品指标：/admin_metrics", replyMarkup: Bot.Telegram.TelegramButtons.AdminHome(), cancellationToken: ct);
                 return;
             }
 
             switch (parts[0].ToLowerInvariant())
             {
+                case "/admin_metrics":
+                    if (_rateLimits is null || !await _rateLimits.TryAcquireAsync(fromId, "admin-metrics", DateTimeOffset.UtcNow, 6, TimeSpan.FromMinutes(5), ct))
+                        throw new InvalidOperationException("指标查询较频繁或服务暂不可用，请稍后再试。");
+                    var metrics = await _admin.GetProductAnalyticsAsync(ct);
+                    await bot.SendMessage(chatId, MetricPresentation.TelegramSummary(metrics), cancellationToken: ct);
+                    return;
+
                 case "/admin_unban":
                     if (parts.Length < 2 || !long.TryParse(parts[1], out var unbanUserId))
                         throw new InvalidOperationException("用法：/admin_unban <userId>");
 
                     await _admin.UnbanUserAsync(fromId, unbanUserId, ct);
                     await bot.SendMessage(chatId, $"已解除封禁：{unbanUserId}", cancellationToken: ct);
+                    return;
+
+                case "/admin_blind_reset":
+                    if (parts.Length != 3 || !Guid.TryParse(parts[1], out var resetId) || parts[2] != "CONFIRMED")
+                        throw new InvalidOperationException("核查双方实际收取情况后使用：/admin_blind_reset <交换 ID> CONFIRMED");
+                    if (_blind is null) throw new InvalidOperationException("盲盒交换服务暂不可用。");
+                    await _blind.ResetClosedExchangeAsync(resetId, fromId, true, ct);
+                    await _admin.RecordAsync(fromId, "blind.reset", resetId.ToString("D"), "重置已关闭交换，需重新同意", ct);
+                    await bot.SendMessage(chatId, "已释放配对。双方须重新主动确认才能再次参加。", cancellationToken: ct);
+                    return;
+
+                case "/admin_blind_revoke":
+                    if (parts.Length != 2 || !long.TryParse(parts[1], out var revokedUserId))
+                        throw new InvalidOperationException("用法：/admin_blind_revoke <Telegram 用户 ID>");
+                    if (_blind is null) throw new InvalidOperationException("盲盒交换服务暂不可用。");
+                    await _blind.RevokeInviteAsync(fromId, revokedUserId, ct);
+                    await _admin.RecordAsync(fromId, "blind.invite.revoke", revokedUserId.ToString(), "撤销盲盒邀请", ct);
+                    await bot.SendMessage(chatId, "邀请已撤销；未完成交换已关闭。已发送的照片无法撤回。", cancellationToken: ct);
+                    return;
+
+                case "/admin_blind_invite":
+                    if (parts.Length < 2 || !long.TryParse(parts[1], out var invitedUserId))
+                        throw new InvalidOperationException("用法：/admin_blind_invite <Telegram 用户 ID>");
+                    if (_blind is null) throw new InvalidOperationException("盲盒交换服务暂不可用。");
+                    await _blind.InviteAsync(fromId, invitedUserId, ct);
+                    await _admin.RecordAsync(fromId, "blind.invite", invitedUserId.ToString(), "50 人限额盲盒内测邀请", ct);
+                    try
+                    {
+                        await bot.SendMessage(invitedUserId, "你收到盲盒交换内测邀请。请先启动 Bot 查看参与说明。", cancellationToken: ct);
+                    }
+                    catch
+                    {
+                        await bot.SendMessage(chatId, "邀请已记录，但 Bot 暂时无法私信该用户；请让对方先打开 Bot 并发送 /start。", cancellationToken: ct);
+                        return;
+                    }
+                    await bot.SendMessage(chatId, $"已邀请用户 {invitedUserId}。当前邀请数：{await _blind.CountInvitesAsync(ct)}/50", cancellationToken: ct);
                     return;
 
                 case "/admin_ban":
@@ -148,12 +198,14 @@ public sealed class AdminCommand : ITelegramCommand
                 default:
                     await bot.SendMessage(
                         chatId,
-                        "支持命令：\n/admin（打开面板）\n/admin_unban <userId>\n/admin_ban <userId> <days>\n/admin_bottle_no <bottleNo>\n/admin_search <query>\n/admin_user <userId>\n/admin_stats <authorUserId>",
+                        "支持命令：\n/admin（打开面板）\n/admin_metrics（产品指标）\n/admin_unban <userId>\n/admin_ban <userId> <days>\n/admin_bottle_no <bottleNo>\n/admin_search <query>\n/admin_user <userId>\n/admin_stats <authorUserId>",
                         cancellationToken: ct);
                     return;
             }
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (Bot.Telegram.TransientFailure.Is(ex)) { throw; }
+        catch (InvalidOperationException ex)
         {
             await bot.SendMessage(chatId, ex.Message, cancellationToken: ct);
         }

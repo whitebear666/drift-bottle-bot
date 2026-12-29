@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Drift Bottle readiness checks every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=15s
+Persistent=true
+Unit=drift-bottle-healthcheck.service
+
+[Install]
+WantedBy=timers.target

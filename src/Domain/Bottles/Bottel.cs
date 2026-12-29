@@ -9,6 +9,8 @@ public sealed class Bottle
     public required DateTimeOffset CreatedAt { get; init; }
 
     public string? ImageFileId { get; init; }
+    public bool IsNightSea { get; init; }
+    public bool IsStoryBottle { get; init; }
 
     public bool IsDeleted { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }

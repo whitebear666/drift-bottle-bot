@@ -1,0 +1,41 @@
+[Unit]
+Description=Drift Bottle Admin API
+Wants=network-online.target
+After=network-online.target
+OnFailure=drift-bottle-alert@%n.service
+
+[Service]
+Type=simple
+User=drift-bottle-api
+Group=drift-bottle
+WorkingDirectory=/opt/drift-bottle-api
+EnvironmentFile=/etc/drift-bottle/api.env
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5080
+ExecStart=/usr/bin/dotnet /opt/drift-bottle-api/Api.dll
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+MemoryHigh=256M
+MemoryMax=384M
+TasksMax=256
+UMask=0007
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+ReadWritePaths=/var/lib/drift-bottle /var/lib/drift-bottle-admin
+
+[Install]
+WantedBy=multi-user.target

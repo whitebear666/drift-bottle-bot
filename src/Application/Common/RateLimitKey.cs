@@ -6,6 +6,9 @@ namespace Application.Common;
 
 public static class RateLimitKey
 {
+    public static long AdminLoginAccount(string? canonicalUsername)
+        => From(canonicalUsername is null ? "admin-login-unknown" : "admin-login-user:" + canonicalUsername.ToUpperInvariant());
+
     public static long From(string value)
     {
         if (string.IsNullOrWhiteSpace(value))

@@ -5,9 +5,12 @@ namespace Application.Bottles.Contracts;
 public enum AtomicPickupFailure
 {
     None,
+    Banned,
+    NightAccessDenied,
     NoQuota,
     Cooldown,
-    NoEligibleBottle
+    NoEligibleBottle,
+    ReplayUnavailable
 }
 
 public sealed record AtomicPickupOutcome(
@@ -16,9 +19,11 @@ public sealed record AtomicPickupOutcome(
     int PickupCount,
     int PickupQuota,
     int LikeCount,
-    TimeSpan CooldownRemaining);
+    TimeSpan CooldownRemaining,
+    bool RewardGranted = false);
 
 public interface IAtomicPickupRepository
 {
-    Task<AtomicPickupOutcome> TryPickupAsync(long userId, DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, int maxPickupCount, CancellationToken ct);
+    Task<AtomicPickupOutcome> TryPickupAsync(long userId, DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, int maxPickupCount, bool nightSea, CancellationToken ct, int? messageId = null);
+    Task<bool> CanDeliverPickupAsync(long userId, Guid bottleId, bool nightSea, DateTimeOffset nowUtc, DateTimeOffset expireBeforeUtc, CancellationToken ct);
 }

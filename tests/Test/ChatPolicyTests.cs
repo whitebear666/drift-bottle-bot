@@ -31,7 +31,7 @@ public sealed class ChatPolicyTests
     {
         var message = new Message
         {
-            Chat = new Chat { Id = chatType == ChatType.Private ? 10 : -10, Type = chatType },
+            Chat = new Chat { Id = chatType == ChatType.Private ? 20 : -10, Type = chatType },
             From = new User { Id = 20, FirstName = "test" }
         };
 
@@ -57,7 +57,7 @@ public sealed class ChatPolicyTests
         {
             Id = "callback",
             From = new User { Id = 20, FirstName = "test" },
-            Message = new Message { Chat = new Chat { Id = chatType == ChatType.Private ? 10 : -10, Type = chatType } }
+            Message = new Message { Chat = new Chat { Id = chatType == ChatType.Private ? 20 : -10, Type = chatType } }
         };
 
         Assert.Equal(expected, ChatPolicy.AllowsCallback(query));

@@ -1,0 +1,29 @@
+[Unit]
+Description=Send a Drift Bottle recovery alert for %i
+
+[Service]
+Type=oneshot
+User=drift-bottle
+Group=drift-bottle
+EnvironmentFile=-/etc/drift-bottle/alerts.env
+Environment=ALERT_STATE_DIR=/var/lib/drift-bottle-alert
+StateDirectory=drift-bottle-alert
+StateDirectoryMode=0700
+ExecStart=/usr/bin/bash /opt/drift-bottle-bot/scripts/notify-webhook.sh %i recovered
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true

@@ -139,7 +139,7 @@ dotnet test DriftBottle.sln
 - 为 BottleService 增加测试。
 - 为 ModerationService 增加测试。
 - 为 ConversationService 增加测试。
-- 清理 Bot 回调里的过期 TODO 和重复入口。
+- 已完成：清理 Bot 回调里的过期 TODO，并将交互入口收敛到命令/回调处理器；后续修改继续以自动化测试覆盖为准。
 - 整理 README，写清楚项目是什么、怎么运行、怎么测试。
 
 验收标准：
@@ -314,20 +314,15 @@ GitHub：同步代码
 
 ## 当前优先级
 
-近期先做：
+当前阶段：
 
-1. 提交当前代码到 GitHub。
-2. 补齐核心业务测试。
-3. 整理 README。
-4. 引入 SQLite 持久化。
-5. 增强 Telegram 管理员命令。
+1. 匿名会话举报、永久拉黑与双端管理已实现，继续用真实 Telegram 账号验收。
+2. SQLite 迁移、通知队列、管理登录保护和部署脚本已具备本地测试；按上线 SOP 配置并演练真实 VPS。
+3. 深夜海域与接龙瓶已有实现，运营指标须用真实内测数据验证。
+4. 盲盒交换默认关闭；完成邀请制人工审核值守、风险审批和双账号演练后才考虑启用。
 
-暂缓：
-
-1. 网页后台。
-2. 域名。
-3. Docker Compose 多服务部署。
-4. Kubernetes。
+后续学习：域名与 TLS、监控告警、异地备份恢复、CI 安全检查。
+Docker Compose 和 Kubernetes 可作为独立练习，不是当前上线前提。
 
 ## 注意事项
 

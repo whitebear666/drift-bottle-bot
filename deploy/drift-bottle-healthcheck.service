@@ -1,0 +1,35 @@
+[Unit]
+Description=Check local Drift Bottle API and Bot readiness
+After=network.target
+OnFailure=drift-bottle-alert@%n.service
+OnSuccess=drift-bottle-recovered@%n.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+TimeoutStopSec=15s
+User=drift-bottle-api
+Group=drift-bottle
+WorkingDirectory=/opt/drift-bottle-bot
+ExecStart=/usr/bin/bash /opt/drift-bottle-bot/scripts/health-check.sh
+EnvironmentFile=-/etc/drift-bottle/health.env
+StateDirectory=drift-bottle-health
+StateDirectoryMode=0700
+Environment=HEALTH_CHECKSUM_CACHE_DIR=/var/lib/drift-bottle-health
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
