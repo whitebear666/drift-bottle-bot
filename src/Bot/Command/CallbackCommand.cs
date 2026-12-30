@@ -51,6 +51,7 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
         => callbackQuery.Data == "noop"
         || callbackQuery.Data?.StartsWith("unlock.ask:", StringComparison.Ordinal) == true
         || callbackQuery.Data?.StartsWith("unlock.ok:", StringComparison.Ordinal) == true
+        || callbackQuery.Data?.StartsWith("unlock.revoke:", StringComparison.Ordinal) == true
         || callbackQuery.Data?.StartsWith("fav.save:", StringComparison.Ordinal) == true
         || callbackQuery.Data?.StartsWith("fav.remove:", StringComparison.Ordinal) == true
         || callbackQuery.Data?.StartsWith("fav.view:", StringComparison.Ordinal) == true
@@ -118,12 +119,22 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
         {
             if (data.StartsWith("unlock.ask:", StringComparison.Ordinal))
             {
-                if (_unlock is null || !Guid.TryParse(data[11..], out var thread) || string.IsNullOrWhiteSpace(callbackQuery.From.Username))
-                    throw new InvalidOperationException("请先设置 Telegram 用户名，再确认交换。");
+                if (_unlock is null || !Guid.TryParse(data[11..], out var thread))
+                    throw new InvalidOperationException("无效的会话编号。");
                 await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ct: ct);
-                await bot.SendMessage(chatId, "双方各发送至少两条匿名消息后，可自愿交换用户名。确认后，对方也确认时即可看到你的用户名。",
-                    replyMarkup: new global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup(
-                        global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardButton.WithCallbackData("确认交换", $"unlock.ok:{thread:D}")), cancellationToken: ct);
+                await bot.SendMessage(chatId, "双方各发送至少两条匿名消息后，可自愿交换用户名。确认后，对方也确认时即可看到你的用户名。已交换的信息无法收回。",
+                    replyMarkup: new global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup(new[]
+                    {
+                        new[] { global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardButton.WithCallbackData("确认交换", $"unlock.ok:{thread:D}") },
+                        new[] { global::Telegram.Bot.Types.ReplyMarkups.InlineKeyboardButton.WithCallbackData("撤回我的同意", $"unlock.revoke:{thread:D}") }
+                    }), cancellationToken: ct);
+                return;
+            }
+            if (data.StartsWith("unlock.revoke:", StringComparison.Ordinal))
+            {
+                if (_unlock is null || !Guid.TryParse(data[14..], out var thread)) throw new InvalidOperationException("无效的会话编号。");
+                await _unlock.RevokeUnlockConsentAsync(userId, thread, ct);
+                await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, "已撤回同意", ct: ct);
                 return;
             }
             if (data.StartsWith("unlock.ok:", StringComparison.Ordinal))
@@ -132,6 +143,28 @@ public sealed class CallbackCommand : ITelegramCallbackCommand
                     throw new InvalidOperationException("请先设置 Telegram 用户名，再确认交换。");
                 var result = await _unlock.ConsentToUnlockAsync(userId, thread, callbackQuery.From.Username, ct);
                 await CallbackAcknowledgement.TryAnswerAsync(bot, callbackQuery.Id, ct: ct);
+                if (result.Ready && result.OtherUserId is { } other)
+                {
+                    string? currentUsername;
+                    try { currentUsername = (await bot.GetChat(other, cancellationToken: ct)).Username; }
+                    catch (global::Telegram.Bot.Exceptions.ApiRequestException ex) when (ex.ErrorCode is 400 or 403)
+                    {
+                        await bot.SendMessage(chatId, "暂时无法核实对方用户名，请稍后再试。", cancellationToken: ct);
+                        return;
+                    }
+                    if (!string.Equals(currentUsername, result.OtherUsername, StringComparison.OrdinalIgnoreCase))
+                    {
+                        await _unlock.RevokeStaleUnlockConsentAsync(other, thread, result.OtherUsername!, ct);
+                        await bot.SendMessage(chatId, "对方用户名已变更或不可核实，请等待对方重新确认。", cancellationToken: ct);
+                        return;
+                    }
+                    if (!await _unlock.HasUnlockConsentAsync(userId, thread, callbackQuery.From.Username, ct) ||
+                        !await _unlock.HasUnlockConsentAsync(other, thread, result.OtherUsername!, ct))
+                    {
+                        await bot.SendMessage(chatId, "交换同意已撤回，请重新确认。", cancellationToken: ct);
+                        return;
+                    }
+                }
                 await bot.SendMessage(chatId, result.Ready ? $"双方已同意。对方用户名：@{result.OtherUsername}" : "已同意，等待对方确认。对方确认后可再次点击确认查看用户名。", cancellationToken: ct);
                 return;
             }

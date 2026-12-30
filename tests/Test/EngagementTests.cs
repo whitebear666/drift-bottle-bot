@@ -94,6 +94,12 @@ public sealed class EngagementTests
             Assert.Null((await store.ConsentToUnlockAsync(10, thread, "alice123", ct)).OtherUsername);
             Assert.Equal("alice123", (await store.ConsentToUnlockAsync(20, thread, "bob123", ct)).OtherUsername);
             Assert.Equal("bob123", (await store.ConsentToUnlockAsync(10, thread, "alice123", ct)).OtherUsername);
+            await store.RevokeUnlockConsentAsync(20, thread, ct);
+            Assert.False(await store.HasUnlockConsentAsync(20, thread, "bob123", ct));
+            Assert.Null((await store.ConsentToUnlockAsync(10, thread, "alice123", ct)).OtherUsername);
+            await store.ConsentToUnlockAsync(20, thread, "newbob123", ct);
+            await store.RevokeStaleUnlockConsentAsync(20, thread, "bob123", ct);
+            Assert.True(await store.HasUnlockConsentAsync(20, thread, "newbob123", ct));
         }
         finally { dir.Delete(recursive: true); }
     }

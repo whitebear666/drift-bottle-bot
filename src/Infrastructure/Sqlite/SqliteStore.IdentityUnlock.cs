@@ -46,6 +46,23 @@ public sealed partial class SqliteStore
         var name = await ScalarTextInTransaction(db, tx, "SELECT Username FROM IdentityUnlockConsents WHERE ThreadId=$t AND UserId=$u", ct,
             ("$t", Id(threadId)), ("$u", other));
         await tx.CommitAsync(ct);
-        return new IdentityUnlockResult(name is not null, name);
+        return new IdentityUnlockResult(name is not null, name, name is null ? null : other);
+    }
+
+    public async Task RevokeUnlockConsentAsync(long userId, Guid threadId, CancellationToken ct)
+    {
+        if (userId <= 0 || threadId == Guid.Empty) return;
+        await Execute("DELETE FROM IdentityUnlockConsents WHERE ThreadId=$t AND UserId=$u", ct,
+            ("$t", Id(threadId)), ("$u", userId));
+    }
+
+    public Task<bool> HasUnlockConsentAsync(long userId, Guid threadId, string username, CancellationToken ct)
+        => Exists("SELECT 1 FROM IdentityUnlockConsents WHERE ThreadId=$t AND UserId=$u AND Username=$name COLLATE NOCASE", ct,
+            ("$t", Id(threadId)), ("$u", userId), ("$name", username));
+
+    public async Task RevokeStaleUnlockConsentAsync(long userId, Guid threadId, string username, CancellationToken ct)
+    {
+        await Execute("DELETE FROM IdentityUnlockConsents WHERE ThreadId=$t AND UserId=$u AND Username=$name COLLATE NOCASE", ct,
+            ("$t", Id(threadId)), ("$u", userId), ("$name", username));
     }
 }
