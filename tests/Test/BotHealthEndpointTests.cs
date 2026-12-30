@@ -5,7 +5,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
-using System.Net.Sockets;
 
 namespace Test;
 
@@ -14,11 +13,7 @@ public sealed class BotHealthEndpointTests
     [Fact]
     public async Task Private_listener_ignores_configured_public_endpoints()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        var builder = BotHealthEndpoint.CreatePrivateBuilder(port, config =>
+        var builder = BotHealthEndpoint.CreatePrivateBuilder(0, config =>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["urls"] = "http://0.0.0.0:1",
@@ -31,9 +26,10 @@ public sealed class BotHealthEndpointTests
         {
             var addresses = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
                 .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses;
-            Assert.Equal($"http://127.0.0.1:{port}", Assert.Single(addresses));
+            var address = new Uri(Assert.Single(addresses));
+            Assert.Equal(IPAddress.Loopback.ToString(), address.Host);
             using var client = new HttpClient();
-            Assert.Equal("private", await client.GetStringAsync($"http://127.0.0.1:{port}/probe"));
+            Assert.Equal("private", await client.GetStringAsync(new Uri(address, "/probe")));
         }
         finally { await app.StopAsync(); }
     }
@@ -41,33 +37,25 @@ public sealed class BotHealthEndpointTests
     [Fact]
     public async Task Http_readiness_tracks_polling_and_overdue_work()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Bot:HealthPort"] = port.ToString(),
             ["Ops:MaxPendingOutboxDeliveries"] = "10"
         }).Build();
         var status = new BotRuntimeStatus();
         var health = new HealthStub();
-        using var endpoint = new BotHealthEndpoint(config, status, health, NullLogger<BotHealthEndpoint>.Instance);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        await endpoint.StartAsync(timeout.Token);
+        await using var app = BotHealthEndpoint.CreatePrivateBuilder(0).Build();
+        BotHealthEndpoint.MapHealthEndpoints(app, config, status, health, NullLogger<BotHealthEndpoint>.Instance);
+        await app.StartAsync();
         try
         {
-            HttpResponseMessage? live = null;
-            while (live is null)
-            {
-                try { live = await client.GetAsync("/health/live", timeout.Token); }
-                catch (HttpRequestException) { await Task.Delay(100, timeout.Token); }
-            }
+            var address = Assert.Single(app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+                .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses);
+            using var client = new HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(30) };
+            var live = await client.GetAsync("/health/live");
             using (live) Assert.Equal(HttpStatusCode.OK, live.StatusCode);
             async Task Check(HttpStatusCode expected)
             {
-                using var response = await client.GetAsync("/health/ready", timeout.Token);
+                using var response = await client.GetAsync("/health/ready");
                 Assert.Equal(expected, response.StatusCode);
                 Assert.True(response.Headers.CacheControl?.NoStore);
             }
@@ -107,7 +95,7 @@ public sealed class BotHealthEndpointTests
             status.MarkPollSucceeded();
             await Check(HttpStatusCode.OK);
         }
-        finally { await endpoint.StopAsync(CancellationToken.None); }
+        finally { await app.StopAsync(); }
     }
 
     private sealed class HealthStub : IDatabaseHealthRepository

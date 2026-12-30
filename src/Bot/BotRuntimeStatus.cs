@@ -15,8 +15,9 @@ public sealed record BotHealthSnapshot(bool PollingStarted, DateTimeOffset? Last
         => at <= now && now - at < TimeSpan.FromMinutes(2);
 }
 
-public sealed class BotRuntimeStatus
+public sealed class BotRuntimeStatus(TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly object _gate = new();
     private bool _pollingStarted;
     private DateTimeOffset? _lastUpdateUtc;
@@ -33,12 +34,12 @@ public sealed class BotRuntimeStatus
     {
         lock (_gate)
         {
-            _lastPollUtc = DateTimeOffset.UtcNow;
+            _lastPollUtc = _time.GetUtcNow();
             _lastErrorUtc = null;
             _lastErrorType = null;
         }
     }
-    public void MarkUpdateHandled() { lock (_gate) _lastUpdateUtc = DateTimeOffset.UtcNow; }
+    public void MarkUpdateHandled() { lock (_gate) _lastUpdateUtc = _time.GetUtcNow(); }
     public void MarkUpdateFailed(int updateId)
     {
         lock (_gate)
@@ -47,7 +48,7 @@ public sealed class BotRuntimeStatus
             {
                 _failedUpdateId = updateId;
                 _failedUpdateAttempts = 0;
-                _failedUpdateSinceUtc = DateTimeOffset.UtcNow;
+                _failedUpdateSinceUtc = _time.GetUtcNow();
             }
             _failedUpdateAttempts++;
         }
@@ -67,7 +68,7 @@ public sealed class BotRuntimeStatus
     {
         lock (_gate)
         {
-            _lastErrorUtc = DateTimeOffset.UtcNow;
+            _lastErrorUtc = _time.GetUtcNow();
             _lastErrorType = errorType;
             _totalPollingErrors++;
         }

@@ -4,6 +4,27 @@ namespace Test;
 
 public sealed class BotRuntimeStatusTests
 {
+    private sealed class TestTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void Poll_readiness_expires_at_the_exact_boundary()
+    {
+        var time = new TestTimeProvider(new DateTimeOffset(2026, 6, 30, 12, 0, 0, TimeSpan.Zero));
+        var status = new BotRuntimeStatus(time);
+        status.MarkPollingStarted();
+        status.MarkPollSucceeded();
+        var snapshot = status.GetSnapshot();
+        Assert.True(snapshot.IsReadyAt(time.Now.AddMinutes(2).AddTicks(-1)));
+        Assert.False(snapshot.IsReadyAt(time.Now.AddMinutes(2)));
+        time.Now = time.Now.AddMinutes(3);
+        status.MarkPollingError("network");
+        Assert.Equal(time.Now, status.GetSnapshot().LastErrorUtc);
+    }
+
     [Fact]
     public void Failed_update_remains_unready_until_that_update_recovers()
     {
@@ -53,8 +74,9 @@ public sealed class BotRuntimeStatusTests
     [Fact]
     public void Stale_poll_is_not_ready_even_without_an_error()
     {
-        var snapshot = new BotHealthSnapshot(true, null, null, null, 0, DateTimeOffset.UtcNow.AddMinutes(-3));
-        Assert.False(snapshot.Ready);
+        var now = new DateTimeOffset(2026, 6, 30, 12, 0, 0, TimeSpan.Zero);
+        var snapshot = new BotHealthSnapshot(true, null, null, null, 0, now.AddMinutes(-3));
+        Assert.False(snapshot.IsReadyAt(now));
     }
 
     [Fact]
