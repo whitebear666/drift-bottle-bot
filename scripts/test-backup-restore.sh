@@ -197,7 +197,8 @@ for table in SchemaMigrations Bottles UserStates Pickups Likes Bans Blocks Feedb
     BlindReviewNotices BlindReviewCopies BlindReviewChallenges BlindUploadAttempts BlindPairNotices AdminReportAlertOutbox ConversationRiskAlerts \
     BottleActorAliases BottleReportReviewHistory CooldownPickupMessageReceipts DraftMessageReceipts \
     EmptyPickupMessageReceipts FeedbackMessageReceipts FeedbackRateLimits PhotoMessageReceipts \
-    PickupMessageReceipts PublishedDraftReceipts ReplyDraftReceipts ReportEvents Reports UserRateLimits BotUpdateRecovery TelegramDeliveryCooldown; do
+    PickupMessageReceipts PublishedDraftReceipts ReplyDraftReceipts ReportEvents Reports UserRateLimits BotUpdateRecovery TelegramDeliveryCooldown \
+    ReferralRewards ReferralCodes BottleFavorites IdentityUnlockConsents UserRegions BottleRegions DailySeeds; do
     sqlite3 "$probe" "CREATE TABLE $table(Value TEXT); INSERT INTO $table VALUES('private-test-content');"
 done
 for spec in Bottles:IsNightSea Bottles:IsStoryBottle Messages:IsDeleted MessageReports:Status \
@@ -212,6 +213,7 @@ for spec in Bottles:IsNightSea Bottles:IsStoryBottle Messages:IsDeleted MessageR
     sqlite3 "$probe" "ALTER TABLE ${spec%%:*} ADD COLUMN ${spec#*:} TEXT;"
 done
 sqlite3 "$probe" 'ALTER TABLE SchemaMigrations ADD COLUMN MigrationId TEXT;'
+sqlite3 "$probe" 'ALTER TABLE ReferralCodes ADD COLUMN Code TEXT; ALTER TABLE ReferralRewards ADD COLUMN InviterId INTEGER; ALTER TABLE BottleFavorites ADD COLUMN SavedAtUtc TEXT; ALTER TABLE IdentityUnlockConsents ADD COLUMN ConsentedAtUtc TEXT; ALTER TABLE UserRegions ADD COLUMN Region TEXT; ALTER TABLE BottleRegions ADD COLUMN Region TEXT;'
 sqlite3 "$probe" 'ALTER TABLE PhotoBottleRecords ADD COLUMN Sha256 TEXT; ALTER TABLE PhotoFingerprintBands ADD COLUMN BandIndex INTEGER; ALTER TABLE PhotoFingerprintBands ADD COLUMN BandValue INTEGER; ALTER TABLE PhotoFingerprintBands ADD COLUMN BottleId TEXT; CREATE INDEX IX_PhotoBottleRecords_Sha256_NoCase ON PhotoBottleRecords(Sha256 COLLATE NOCASE); CREATE INDEX IX_PhotoFingerprintBands_Value ON PhotoFingerprintBands(BandIndex,BandValue,BottleId);'
 sqlite3 "$probe" 'ALTER TABLE StorySubmissionReceipts ADD COLUMN UserId INTEGER; ALTER TABLE StorySubmissionReceipts ADD COLUMN DraftId TEXT; ALTER TABLE StorySubmissionReceipts ADD COLUMN BottleId TEXT; ALTER TABLE StorySubmissionReceipts ADD COLUMN CreatedAtUtc TEXT;'
 sqlite3 "$probe" "INSERT INTO SchemaMigrations(MigrationId) VALUES('20270211_blind_invite_tokens');"
