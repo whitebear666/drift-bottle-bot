@@ -65,8 +65,10 @@ if ! systemd-analyze verify "${units[@]}" >"$work/verify.log" 2>&1; then
     cat "$work/verify.log" >&2
     exit 1
 fi
-if [[ -s "$work/verify.log" ]]; then
-    cat "$work/verify.log" >&2
+# Ignore diagnostics from distribution-provided units, not our staged units.
+grep -v -E '^/(usr/)?lib/systemd/system/' "$work/verify.log" > "$work/verify.filtered" || true
+if [[ -s "$work/verify.filtered" ]]; then
+    cat "$work/verify.filtered" >&2
     exit 1
 fi
 echo "Systemd unit verification passed."
