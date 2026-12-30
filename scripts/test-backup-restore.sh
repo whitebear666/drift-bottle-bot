@@ -89,7 +89,8 @@ TMPDIR="$quoted_tmp" DATABASE_PATH="$database" BACKUP_DIR="$source_backups" BACK
 [[ -e "$source_backups/drift-bottle-obsolete.sqlite.gpg" && -e "$source_backups/drift-bottle-obsolete.sqlite.gpg.sha256" ]] \
     || { echo "Unverified backup was removed" >&2; exit 1; }
 [[ -f "$unrelated" ]] || { echo "Retention removed an unrelated file" >&2; exit 1; }
-backup="$(find "$source_backups" -maxdepth 1 -type f -name '*.sqlite.gpg' -print -quit)"
+backup="$(find "$source_backups" -maxdepth 1 -type f -regextype posix-extended \
+    -regex '.*/drift-bottle-[0-9]{8}T[0-9]{6}Z\.sqlite\.gpg' -print -quit)"
 [[ -n "$backup" ]] || { echo "Backup script did not create an encrypted database" >&2; exit 1; }
 backup_hash="$(sha256sum -- "$backup")"
 stamp="$(basename -- "$backup")"
