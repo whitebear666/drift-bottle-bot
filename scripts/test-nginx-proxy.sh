@@ -9,6 +9,11 @@ work="$(mktemp -d)"
 backend_pid=""
 nginx_pid=""
 cleanup() {
+    local status=$?
+    if (( status != 0 )) && [[ -f "$work/error.log" ]]; then
+        echo "Nginx error log:" >&2
+        cat "$work/error.log" >&2
+    fi
     if [[ -n "$nginx_pid" ]]; then kill "$nginx_pid" 2>/dev/null || true; wait "$nginx_pid" 2>/dev/null || true; fi
     if [[ -n "$backend_pid" ]]; then kill "$backend_pid" 2>/dev/null || true; wait "$backend_pid" 2>/dev/null || true; fi
     rm -rf -- "$work"
@@ -76,16 +81,40 @@ request() {
     curl --noproxy '*' --silent --show-error --insecure --max-time 3 \
         --resolve "$host:$https_port:127.0.0.1" "$@" "$url"
 }
+# Wait for the backend separately: a running nginx can still return 502.
+ready=false
 for _ in {1..50}; do
-    if request admin.example.invalid "$admin/admin" >/dev/null 2>&1; then break; fi
+    if curl --noproxy '*' --fail --silent --max-time 1 "http://127.0.0.1:$backend_port/ready" >/dev/null 2>&1; then
+        ready=true; break
+    fi
+    if ! kill -0 "$backend_pid" 2>/dev/null; then break; fi
     sleep 0.1
 done
-[[ "$(request admin.example.invalid "$admin/admin")" == "GET /admin https" ]]
-[[ "$(request admin.example.invalid "$admin/admin" --interface 127.0.0.2 --write-out '%{http_code}')" == *403 ]]
-[[ "$(request exchange.example.com "$portal/exchange")" == "GET /exchange https" ]]
+[[ "$ready" == true ]] || { echo "Backend failed to become ready" >&2; exit 1; }
+ready=false
+for _ in {1..50}; do
+    if actual=$(request admin.example.invalid "$admin/admin" --fail 2>/dev/null) && [[ "$actual" == "GET /admin https" ]]; then
+        ready=true; break
+    fi
+    if ! kill -0 "$nginx_pid" 2>/dev/null; then break; fi
+    sleep 0.1
+done
+[[ "$ready" == true ]] || { printf 'Nginx readiness failed; last response: <%s>\n' "${actual:-}" >&2; exit 1; }
+assert_request() {
+    local expected="$1" actual status; shift
+    if actual=$(request "$@"); then status=0; else status=$?; fi
+    if (( status != 0 )) || [[ "$actual" != "$expected" ]]; then
+        printf 'Request failed: %s %s\nExpected: <%s>\nActual: <%s> (curl exit %s)\n' \
+            "$1" "$2" "$expected" "$actual" "$status" >&2
+        exit 1
+    fi
+}
+assert_request "GET /admin https" admin.example.invalid "$admin/admin"
+assert_request "403" admin.example.invalid "$admin/admin" --interface 127.0.0.2 --write-out '%{http_code}' --output /dev/null
+assert_request "GET /exchange https" exchange.example.com "$portal/exchange"
 photo="/exchange/photo/12345678-1234-1234-1234-123456789abc"
-[[ "$(request exchange.example.com "$portal$photo" --request POST)" == "POST $photo https" ]]
-[[ "$(request exchange.example.com "$portal$photo" --write-out '%{http_code}')" == *403 ]]
-[[ "$(request exchange.example.com "$portal/admin" --write-out '%{http_code}')" == *404 ]]
-[[ "$(request admin.example.invalid "$admin/health/ready" --write-out '%{http_code}')" == *404 ]]
+assert_request "POST $photo https" exchange.example.com "$portal$photo" --request POST
+assert_request "403" exchange.example.com "$portal$photo" --write-out '%{http_code}' --output /dev/null
+assert_request "404" exchange.example.com "$portal/admin" --write-out '%{http_code}' --output /dev/null
+assert_request "404" admin.example.invalid "$admin/health/ready" --write-out '%{http_code}' --output /dev/null
 echo "Nginx TLS routing and isolation smoke passed."
