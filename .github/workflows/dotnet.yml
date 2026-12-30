@@ -13,14 +13,23 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Restore and fail on moderate-or-higher NuGet advisories
         run: dotnet restore DriftBottle.sln -p:EnforceNuGetAudit=true
       - run: dotnet build DriftBottle.sln --no-restore --configuration Release
-      - run: dotnet test DriftBottle.sln --no-build --configuration Release
+      - name: Run dotnet test
+        run: dotnet test DriftBottle.sln --no-build --configuration Release --logger "trx" --logger "console;verbosity=normal" --results-directory TestResults
+      - name: Upload failed test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dotnet-test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: warn
+          retention-days: 14
       - name: Check patch whitespace
         if: github.event_name == 'pull_request'
         env:
@@ -96,14 +105,14 @@ jobs:
             exit 1
           fi
       - name: Upload Linux bot artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drift-bottle-bot-linux-x64
           path: artifacts/bot-linux-x64/
           if-no-files-found: error
           retention-days: 14
       - name: Upload Linux admin API artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drift-bottle-api-linux-x64
           path: artifacts/api-linux-x64/

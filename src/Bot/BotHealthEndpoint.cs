@@ -14,6 +14,24 @@ public sealed class BotHealthEndpoint(IConfiguration configuration, BotRuntimeSt
         var port = configuration.GetValue("Bot:HealthPort", 5061);
         if (port is < 1 or > 65535) throw new InvalidOperationException("Bot:HealthPort must be between 1 and 65535.");
         var app = CreatePrivateBuilder(port).Build();
+        MapHealthEndpoints(app, configuration, status, health, logger);
+        try
+        {
+            await app.StartAsync(stoppingToken);
+            logger.LogInformation("Bot health endpoint listening on loopback port {Port}", port);
+            await app.WaitForShutdownAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        finally
+        {
+            await app.StopAsync(CancellationToken.None);
+            await app.DisposeAsync();
+        }
+    }
+
+    internal static void MapHealthEndpoints(WebApplication app, IConfiguration configuration, BotRuntimeStatus status,
+        IDatabaseHealthRepository health, ILogger<BotHealthEndpoint> logger)
+    {
         app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
         app.MapGet("/health/ready", async (HttpContext context, CancellationToken ct) =>
         {
@@ -77,18 +95,6 @@ public sealed class BotHealthEndpoint(IConfiguration configuration, BotRuntimeSt
                 snapshot.HasRecentPollingError
             }, statusCode: ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
         });
-        try
-        {
-            await app.StartAsync(stoppingToken);
-            logger.LogInformation("Bot health endpoint listening on loopback port {Port}", port);
-            await app.WaitForShutdownAsync(stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-        finally
-        {
-            await app.StopAsync(CancellationToken.None);
-            await app.DisposeAsync();
-        }
     }
 
     internal static WebApplicationBuilder CreatePrivateBuilder(int port, Action<ConfigurationManager>? configure = null)

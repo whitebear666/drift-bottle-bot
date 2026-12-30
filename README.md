@@ -2,6 +2,12 @@
 
 A Telegram drifting-bottle bot built with .NET 10 LTS.
 
+## 开发流程
+
+所有改动从独立分支提交 Pull Request 到 `main`，不要直接推送 `main`。
+提交前运行本地发布验证；只有 PR 的 build-and-test 和 CodeQL 均通过后才合并。
+涉及数据库迁移、审核或成人内容规则的改动，请在 PR 模板中明确说明。
+
 Use `/help` for gameplay and content rules. Anonymous messages support reporting
 and blocking. A report is counted once per user and bottle; retaining a reviewed
 bottle does not allow the same reporter to hide it again. Ban times shown to users
